@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ai-code-Review</title>
+    <link rel= "stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app">
+        <!-- side bar  -->
+        <aside class="sidebar">
+            <div class="theme-toggle">
+                <span></span>
+            </div>
+            <button class="newchat">+ New Chat</button>
+            <div class="sectiontitle"> ⌕ Search History</div>
+            <input class="search" type="search" placeholder="Search here....">
+            <div class="sectiontitle">History</div>
+            <ul id="history" class="history"></ul>
+        </aside>
+        <main class="main">
+            <header class="topbar">
+                <botton class="hamburger" id="menu-toggle" aria-label="Toggle sidebar" aria-expanded="true">☰</botton>
+                <a href="#">
+                    Docs
+                </a>
+                <a href="#">
+                    Export report
+                </a>
+            </header>
+            <section class="content" id="result">
+                <h1> What code should be reviwed?</h1>
+            </section>
+            <form class="composer" id="composer">
+                <label class="icon-btn" title="upload file">
+                    ⬆
+                    <input type="file" id="file" accept=".py,.java" hidden>
+                </label>
+                <textarea id="code" rows="1" placeholder="Enter or upload here"></textarea>
+                <select id="language">
+                    <option value="auto" selected>Detect automatically</option>
+                    <option value="python">Python</option>
+                    <option value="java">Java</option>
+                </select>
+                <button type="submit" class="icon-btn send" title="Submit code">➤</button>
+            </form>
+        </main>
+    </div>
+    <script src="app.js"></script>
+</body>
+</html>
