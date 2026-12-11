@@ -1,0 +1,182 @@
+# AI Code Review & Security Analysis Agent
+
+A multi-agent platform that reviews Python and Java code for quality problems and OWASP security vulnerabilities, produces a verified corrected version, and answers follow-up questions about the review.
+
+**Status: Milestones 1, 2 and 3 complete.** Open item: accuracy validation on labelled samples (Milestone 2.4).
+
+## Features
+
+**Milestone 1: Code submission and knowledge base**
+- Paste code or upload a `.py` / `.java` file (max 100 KB), with automatic language detection
+- Syntax check: Python with `ast`, Java with `javalang` (whole files, methods or loose statements)
+- Errors reported with line and column; the code is only parsed, never executed
+- Knowledge base: 36 OWASP documents (26 Cheat Sheets and the OWASP Top 10:2025), chunked and stored in ChromaDB for retrieval (RAG)
+
+**Milestone 2: Analysis agents**
+- **Code Analysis Agent:** code smells, complexity, naming, error handling
+- **Security Agent:** OWASP vulnerabilities, using guidance retrieved from the knowledge base
+- **Compile check:** `pyflakes` for Python (for example undefined names) and `javac` for Java (for example "cannot find symbol"), with line, message and error type
+- **Orchestrator:** runs the three checks in parallel and merges the findings, sorted by severity
+
+**Milestone 3: Remediation, summary and assistant**
+- **Remediation Agent:** a corrected version of the code with a list of changes, even when the code does not parse. The corrected code is verified: it must parse and must not use `eval`, `exec` or `pickle`
+- **Severity scoring:** Critical, High, Medium, Low, and a review score out of 100 before and after the fix
+- **Findings display:** grouped into Errors, Security, Runtime risks and Suggestions, with line numbers
+- **PR Summary Agent:** health label, overview and prioritized fix list (works without an LLM)
+- **Code Assistant:** short answers to follow-up questions, using the code, the findings and the knowledge base
+
+## Architecture
+
+```text
+Browser portal (client/)
+   │  paste / upload
+   ▼
+FastAPI backend (server/)
+   ├─ Syntax check (ast, javalang)
+   ├─ Orchestrator ──┬─ Code Analysis Agent ── LLM
+   │                 ├─ Security Agent ─────── LLM + OWASP knowledge base (ChromaDB)
+   │                 └─ Compile check ──────── pyflakes / javac
+   ├─ Remediation Agent ── LLM, then verification
+   ├─ PR Summary Agent (no LLM)
+   └─ Code Assistant ───── LLM + knowledge base
+```
+
+**LLMs:** Google Gemini (`gemini-flash-latest`) is the main model; Groq is the fallback when Gemini's quota is used up.
+
+## Tech stack
+
+| Part | Tools |
+| --- | --- |
+| Backend | Python 3.10+, FastAPI, uvicorn, Pydantic, SQLite |
+| AI | Google Gemini API, Groq API |
+| Knowledge base | sentence-transformers (`all-MiniLM-L6-v2`), ChromaDB, keyword fallback embedder |
+| Code checks | `ast`, `javalang`, `pyflakes`, `javac` |
+| Frontend | HTML, CSS, JavaScript |
+| Testing | pytest (90 tests) |
+
+## Project structure
+
+```text
+├── server/
+│   ├── app/
+│   │   ├── main.py              # FastAPI routes
+│   │   ├── api_extra.py         # /api/summary and /api/assistant
+│   │   ├── config.py            # settings from .env
+│   │   ├── submission/          # validation, language detection, storage
+│   │   ├── rag/                 # loading, chunking, embeddings, ChromaDB, retrieval
+│   │   └── agents/
+│   │       ├── llm.py               # Gemini with Groq fallback
+│   │       ├── quality_agent.py     # Code Analysis Agent
+│   │       ├── security_agent.py    # Security Agent
+│   │       ├── compile_check.py     # pyflakes / javac
+│   │       ├── orchestrator.py      # runs the agents, scores the review
+│   │       ├── remediation_agent.py # corrected code and verification
+│   │       ├── pr_summary.py        # PR Summary Agent
+│   │       └── assistant.py         # Code Assistant
+│   ├── knowledge_base/          # OWASP documents
+│   ├── tests/
+│   ├── requirements.txt
+│   └── .env.example
+├── client/
+│   ├── index.html
+│   ├── style.css
+│   └── app.js
+├── docs/                        # Agile documents, test plan, defect tracker
+├── LICENSE
+└── README.md
+```
+
+## How to run
+
+**1. Backend setup** (terminal 1)
+
+```bash
+cd server
+python -m venv venv
+venv\Scripts\activate          # Windows
+# source venv/bin/activate     # macOS / Linux
+pip install -r requirements.txt
+```
+
+**2. API keys:** copy `.env.example` to `.env` and add your keys. Never commit `.env`.
+
+```text
+GEMINI_API_KEY=your-gemini-key
+GROQ_API_KEY=your-groq-key
+```
+
+**3. Build the knowledge base** (once)
+
+```bash
+python -m app.rag.ingest
+```
+
+Without internet access, use the keyword fallback: `python -m app.rag.ingest --backend hashing`.
+
+**4. Start the API**
+
+```bash
+uvicorn app.main:app --reload
+```
+
+The API runs at http://127.0.0.1:8000, with interactive docs at http://127.0.0.1:8000/docs.
+
+**5. Start the portal** (terminal 2)
+
+```bash
+cd client
+python -m http.server 5500
+```
+
+Open http://127.0.0.1:5500 in the browser.
+
+**6. Run the tests**
+
+```bash
+cd server
+python -m pytest -q
+```
+
+The tests use simulated model answers, so they need no API key. Java compile tests are skipped if `javac` is not installed.
+
+## API
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| POST | `/api/submissions` | Submit pasted code and check its syntax |
+| POST | `/api/submissions/upload` | Upload a `.py` or `.java` file |
+| GET / DELETE | `/api/submissions/{id}` | Read or delete a submission |
+| POST | `/api/detect` | Detect the language of pasted code |
+| POST | `/api/reviews` | Run the agents: findings, score and corrected code |
+| POST | `/api/summary` | PR-style summary of a review |
+| POST | `/api/assistant` | Answer a question about the reviewed code |
+| POST | `/api/knowledge/search` | Search the OWASP knowledge base |
+| GET | `/api/knowledge/stats` | Knowledge base statistics |
+| GET | `/api/health` | Health check |
+
+## Scoring
+
+The review score starts at 100 and drops for each finding: Critical −25, High −10, Medium −5, Low −2 (minimum 0). Code that does not parse is not scored. Severity counts and the PR summary sentence leave out suggestions.
+
+## Project documents
+
+The `docs/` folder holds the Agile documents for the three sprints:
+
+- `Agile_Template.xlsx`: product backlog, sprint backlog, stand-up meetings and retrospection
+- `Unit_Test_Plan.xlsx`: test cases and results
+- `Defect_Tracker.xlsx`: defects found and how they were fixed
+
+## Known limitations
+
+- The free tiers of Gemini and Groq have rate limits; when both fail, the review shows a message and the assistant answers from the findings.
+- The AI's corrected code is checked, but can occasionally fail verification; it is then marked "Not verified".
+- Java errors are sometimes reported one line after the real mistake (for example a missing `;`).
+- Accuracy on labelled samples (Milestone 2.4) is not measured yet.
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE).
+
+The OWASP documents in the knowledge base keep their own licences: OWASP Cheat Sheet Series (CC BY-SA 4.0) and OWASP Top 10:2025 (CC BY 3.0). Details in `server/knowledge_base/SOURCES.md`.
+
+**Author:** Atchuta Vyshnavi, Integrated M.Tech CSE, VIT-AP University
