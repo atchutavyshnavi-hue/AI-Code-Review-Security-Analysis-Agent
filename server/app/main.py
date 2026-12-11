@@ -27,12 +27,14 @@ from app.submission.service import (
     check_code,
     normalise_language,
 )
+from dataclasses import asdict
 from typing import Literal
 
 from pydantic import BaseModel
 
 from app.agents.llm import has_api_key
 from app.agents.orchestrator import run_review, run_syntax_review
+from app.api_extra import router as extra_router
 from app.submission.detector import detect_language
 from app.submission.storage import SubmissionStore
 from app.submission.validator import EXTENSION_TO_LANGUAGE, language_from_filename, validate
@@ -47,6 +49,9 @@ app = FastAPI(
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 store = SubmissionStore(config.DATABASE_PATH)
+
+# Milestone 3 routes: PR summary and conversational assistant.
+app.include_router(extra_router)
 
 _RESPONSES = {
     400: {"model": ErrorResponse, "description": "Empty code or unsupported language"},
@@ -91,11 +96,7 @@ class ReviewRequest(BaseModel):
 
 @app.post("/api/reviews")
 def create_review(body: ReviewRequest) -> dict:
-    """Check syntax, then run the Code Analysis and Security agents with Gemini.
-
-    Code that does not parse still gets a corrected version: the syntax error is
-    returned as a finding, and the response carries the fix.
-    """
+    """Check syntax, then run the Code Analysis and Security agents with Gemini."""
     if not body.code.strip():
         raise HTTPException(status_code=400, detail="Code is empty")
     if not has_api_key():
@@ -103,6 +104,7 @@ def create_review(body: ReviewRequest) -> dict:
 
     check = validate(body.code, body.language)
     if not check.is_valid:
+        # Still produce a corrected version: the syntax error is reported as a finding.
         return run_syntax_review(body.code, body.language, check.error, body.with_fix)
     return run_review(body.code, body.language, body.with_fix)
 

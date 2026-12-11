@@ -1,225 +1,72 @@
 const API = "http://127.0.0.1:8000";
 
-const form = document.getElementById("composer");
-const fileInput = document.getElementById("file");
-const codeBox = document.getElementById("code");
-const languageSelect = document.getElementById("language");
-const result = document.getElementById("result");
-const sendButton = form.querySelector("button[type='submit']");
-const menuToggle = document.getElementById("menu-toggle");
-const appLayout = document.querySelector(".app");
-
-let selectedFile = null;
-let pending = null; // the "Checking..." bubble while a request runs
-
-// ---------- chat bubbles ----------
-
-function clearWelcome() {
-  const welcome = result.querySelector("h1");
-  if (welcome) welcome.remove();
-}
-
-function addBubble(role, ...nodes) {
-  clearWelcome();
-  const bubble = document.createElement("div");
-  bubble.className = `bubble ${role}`;
-  bubble.append(...nodes);
-  result.appendChild(bubble);
-  bubble.scrollIntoView({ behavior: "smooth", block: "end" });
-  return bubble;
-}
-
-function clearPending() {
-  if (pending) {
-    pending.remove();
-    pending = null;
-  }
-}
-
-function textLine(text, kind = "") {
-  const p = document.createElement("p");
-  p.className = kind;
-  p.textContent = text; // textContent keeps user text from being read as HTML
-  return p;
-}
-
-function codeBlock(code) {
-  const pre = document.createElement("pre");
-  pre.textContent = code;
-  return pre;
-}
-
-// Show the error line and three lines of code on each side.
-function buildSnippet(code, errorLine) {
-  const lines = code.split("\n");
-  const center = errorLine || 1;
-  const pre = document.createElement("pre");
-  for (let n = Math.max(1, center - 3); n <= Math.min(lines.length, center + 3); n++) {
-    const row = document.createElement("div");
-    row.textContent = `${n === center ? ">>" : "  "} ${String(n).padStart(4)} | ${lines[n - 1]}`;
-    if (n === center) row.className = "error-line";
-    pre.appendChild(row);
-  }
-  return pre;
-}
-
-function showSyntaxError(data, code, note) {
-  const err = data.syntax_error;
-  const title = document.createElement("h2");
-  title.textContent = "Syntax error";
-  const info = textLine(`Line ${err.line ?? "?"}, column ${err.column ?? "?"}: ${err.message}`, "warning");
-  const nodes = note ? [textLine(note, "info"), title, info] : [title, info];
-  addBubble("assistant", ...nodes, buildSnippet(code, err.line));
-}
-
-// ---------- AI review ----------
-
-function findingCard(f) {
-  const box = document.createElement("div");
-  box.className = `finding ${f.severity}`;
-  const owasp = f.owasp ? ` · ${f.owasp}` : "";
-  const head = textLine(`${f.severity.toUpperCase()} · ${f.category}${owasp} · line ${f.line ?? "?"}`, "finding-head");
-  const title = document.createElement("strong");
-  title.textContent = f.title;
-  box.append(head, title, textLine(f.explanation), textLine(`Fix: ${f.suggestion}`));
-  return box;
-}
-
-function scoreLine(score) {
-  return score === null
-    ? textLine("Score unavailable: the analysis did not finish.", "warning")
-    : textLine(`Review score: ${score} / 100 (estimate based on the findings)`, "info");
-}
-
-function fixSection(fix, language, scoreText) {
-  const wrap = document.createElement("div");
-  const heading = document.createElement("h3");
-  heading.textContent = "Corrected code";
-  const status = fix.verified
-    ? textLine("Checked: the corrected code has no syntax errors.", "success")
-    : textLine(`Warning: the corrected code has a syntax error: ${fix.verify_message}`, "warning");
-  wrap.append(heading, status);
-  if (fix.changes && fix.changes.length) {
-    const list = document.createElement("ul");
-    for (const change of fix.changes) {
-      const item = document.createElement("li");
-      item.textContent = change;
-      list.appendChild(item);
-    }
-    wrap.appendChild(list);
-  }
-  wrap.appendChild(codeBlock(fix.corrected_code));
-
-  const button = document.createElement("button");
-  button.className = "check-fixed";
-  button.textContent = "Review corrected code";
-  button.disabled = !fix.verified;
-  button.addEventListener("click", () => {
-    button.disabled = true;
-    reviewCode(fix.corrected_code, language, false, "Corrected code review", scoreText);
-  });
-  wrap.appendChild(button);
-  return wrap;
-}
-// function showReview(data, title = "AI review") {
-//   const nodes = [];
-//   const heading = document.createElement("h2");
-//   heading.textContent = title;
-//   nodes.push(heading);
-
-//   // Code that does not parse cannot be scored until it is fixed.
-//   if (data.syntax_error) {
-//     nodes.push(textLine("The code does not parse yet, so no score is given. The corrected code below fixes the syntax.", "warning"));
-//   } else {
-//     nodes.push(scoreLine(data.score));
-//   }
-
-//   const c = data.counts;
-//   nodes.push(textLine(`Critical ${c.critical} · High ${c.high} · Medium ${c.medium} · Low ${c.low}`, "info"));
-//   if (data.findings.length === 0 && Object.keys(data.errors || {}).length === 0) {
-//     nodes.push(textLine("No issues found.", "success"));
-//   } else if (data.findings.length === 0) {
-//     nodes.push(textLine("The review did not finish, so no findings are available. See the messages below.", "warning"));
-//   }
-//   for (const f of data.findings) nodes.push(findingCard(f));
-
-//   for (const [step, message] of Object.entries(data.errors || {})) {
-//     nodes.push(textLine(`${step} step: ${message}`, "warning"));
-//   }
-//   if (data.fix) nodes.push(fixSection(data.fix, data.language));
-//   addBubble("assistant", ...nodes);
-// }
-
-async function reviewCode(code, language, withFix = true, title = "AI review", beforeText = null) {
-  pending = addBubble("assistant", textLine("Reviewing with AI...", "info"));
-  try {
-    const response = await fetch(`${API}/api/reviews`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, language, with_fix: withFix }),
-    });
-    const data = await response.json();
-    clearPending();
-    if (!response.ok) {
-      addBubble("assistant", textLine(data.detail || "The AI review failed.", "warning"));
-      return;
-    }
-    showReview(data, title, beforeText);
-  } catch (error) {
-    clearPending();
-    addBubble("assistant", textLine("Cannot reach the AI review. Is the backend running?", "warning"));
-  }
-}
-// function showReview(data, title = "AI review", beforeText = null) {
-//   const nodes = [];
-//   const heading = document.createElement("h2");
-//   heading.textContent = title;
-//   nodes.push(heading);
-
-//   const scoreText = data.syntax_error
-//     ? "not scored (it did not parse)"
-//     : data.score === null
-//       ? "unavailable (the analysis did not finish)"
-//       : `${data.score} / 100`;
-
-//   if (beforeText) {
-//     // This is the corrected code: show the score before and after the fix.
-//     nodes.push(textLine(`Score before fix: ${beforeText} · Score after fix: ${scoreText}`, "info"));
-//   } else if (data.syntax_error) {
-//     nodes.push(textLine("The code does not parse yet, so no score is given. The corrected code below fixes the syntax.", "warning"));
-//   } else {
-//     nodes.push(scoreLine(data.score));
-//   }
-
-//   const c = data.counts;
-//   nodes.push(textLine(`Critical ${c.critical} · High ${c.high} · Medium ${c.medium} · Low ${c.low}`, "info"));
-//   if (data.findings.length === 0 && Object.keys(data.errors || {}).length === 0) {
-//     nodes.push(textLine("No issues found.", "success"));
-//   } else if (data.findings.length === 0) {
-//     nodes.push(textLine("The review did not finish, so no findings are available. See the messages below.", "warning"));
-//   }
-//   for (const f of data.findings) nodes.push(findingCard(f));
-
-//   for (const [step, message] of Object.entries(data.errors || {})) {
-//     nodes.push(textLine(`${step} step: ${message}`, "warning"));
-//   }
-//   if (data.fix) nodes.push(fixSection(data.fix, data.language));
-//   addBubble("assistant", ...nodes);
-
-//   // Check the corrected code automatically, so the portal can compare the two scores.
-//   // The corrected review has no fix of its own, so this does not loop.
-//   if (data.fix && data.fix.verified) {
-//     reviewCode(data.fix.corrected_code, data.language, false, "Corrected code review", scoreText);
-//   }
-// }
 const FINDING_SECTIONS = [
-  { key: "errors", title: "Errors (the code will not run)", hint: "Found by the parser or compiler." },
-  { key: "security", title: "Security", hint: "Found by the Security agent (OWASP categories)." },
-  { key: "runtime", title: "Runtime risks", hint: "The code runs, but can fail on some inputs, such as a negative size or text typed where a number is expected." },
-  { key: "suggestions", title: "Suggestions", hint: "Style, naming and design. These do not stop the code from running." },
+  { key: "errors", title: "Errors", hint: "The code will not run until these are fixed." },
+  { key: "security", title: "Security", hint: "Vulnerabilities found by the Security agent (OWASP)." },
+  { key: "runtime", title: "Runtime risks", hint: "The code runs but can fail on some inputs." },
+  { key: "suggestions", title: "Suggestions", hint: "Style, naming and design. These do not stop the code." },
 ];
 
-// Decide which section a finding belongs to.
+// The corrected-code review shows only errors and security findings.
+const HIDDEN_IN_CORRECTED = ["runtime", "suggestions"];
+
+const HEALTH_CLASS = {
+  "Good": "good",
+  "Needs attention": "attention",
+  "Poor": "poor",
+  "Critical": "critical",
+  "Not ready": "blocked",
+  "Not scored": "muted",
+};
+
+const $ = (id) => document.getElementById(id);
+
+const el = {
+  modeButtons: document.querySelectorAll(".mode-btn"),
+  tabButtons: document.querySelectorAll(".tab"),
+  pasteBox: $("paste-box"),
+  uploadBox: $("upload-box"),
+  code: $("code"),
+  file: $("file"),
+  fileName: $("file-name"),
+  language: $("language"),
+  submit: $("submit"),
+  output: $("output"),
+  outputStatus: $("output-status"),
+  changes: $("changes"),
+  copy: $("copy"),
+  results: $("results"),
+  summary: $("summary"),
+  chat: $("chat"),
+  chatForm: $("chat-form"),
+  question: $("question"),
+  ask: $("ask"),
+  status: $("status"),
+};
+
+let mode = "paste";
+let selectedFile = null;
+let lastReport = null; // the original review, used by the PR summary and the assistant
+let lastCode = ""; // the reviewed code, sent to the assistant
+
+// ---------- helpers ----------
+
+function node(tag, className = "", text = null) {
+  const n = document.createElement(tag);
+  if (className) n.className = className;
+  if (text !== null) n.textContent = text; // textContent keeps user text from running as HTML
+  return n;
+}
+
+async function postJson(path, body) {
+  const r = await fetch(API + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { ok: r.ok, status: r.status, data: await r.json() };
+}
+
 function sectionOf(f) {
   if (f.agent === "syntax" || f.agent === "compile") return "errors";
   if (f.agent === "security") return "security";
@@ -227,171 +74,404 @@ function sectionOf(f) {
   return "suggestions";
 }
 
-function findingSection(title, hint, findings) {
-  const wrap = document.createElement("div");
-  wrap.className = "finding-section";
-  const heading = document.createElement("h3");
-  heading.textContent = `${title} (${findings.length})`;
-  wrap.append(heading, textLine(hint, "info"));
-  for (const f of findings) wrap.appendChild(findingCard(f));
-  return wrap;
+function scoreLabel(data) {
+  if (data.syntax_error) return "not scored (it did not parse)";
+  if (data.score === null) return "unavailable (the analysis did not finish)";
+  return `${data.score} / 100`;
 }
 
-function showReview(data, title = "AI review", beforeText = null) {
-  const nodes = [];
-  const heading = document.createElement("h2");
-  heading.textContent = title;
-  nodes.push(heading);
+// ---------- input ----------
 
-  const scoreText = data.syntax_error
-    ? "not scored (it did not parse)"
-    : data.score === null
-      ? "unavailable (the analysis did not finish)"
-      : `${data.score} / 100`;
-
-  // beforeText is set only for the corrected-code review.
-  const isCorrected = beforeText !== null;
-
-  if (isCorrected) {
-    nodes.push(textLine(`Score before fix: ${beforeText} · Score after fix: ${scoreText}`, "info"));
-  } else if (data.syntax_error) {
-    nodes.push(textLine("The code does not parse yet, so no score is given. The corrected code below fixes the syntax.", "warning"));
-  } else {
-    nodes.push(scoreLine(data.score));
-  }
-
-  // The severity counts are shown only for the original review.
-  if (!isCorrected) {
-    const c = data.counts;
-    nodes.push(textLine(`Critical ${c.critical} · High ${c.high} · Medium ${c.medium} · Low ${c.low}`, "info"));
-  }
-
-  if (data.findings.length === 0 && Object.keys(data.errors || {}).length === 0) {
-    nodes.push(textLine("No issues found.", "success"));
-  } else if (data.findings.length === 0) {
-    nodes.push(textLine("The review did not finish, so no findings are available. See the messages below.", "warning"));
-  }
-
-  // Group the findings into sections. Empty sections are not shown.
-  // The corrected-code review shows only errors and security findings.
-  const hiddenInCorrected = ["runtime", "suggestions"];
-  for (const section of FINDING_SECTIONS) {
-    if (isCorrected && hiddenInCorrected.includes(section.key)) continue;
-    const items = data.findings.filter((f) => sectionOf(f) === section.key);
-    if (items.length) nodes.push(findingSection(section.title, section.hint, items));
-  }
-
-  for (const [step, message] of Object.entries(data.errors || {})) {
-    nodes.push(textLine(`${step} step: ${message}`, "warning"));
-  }
-  if (data.fix) nodes.push(fixSection(data.fix, data.language, scoreText));
-  addBubble("assistant", ...nodes);
-}
-// ---------- syntax check ----------
-
-async function detectLanguage(code) {
-  const response = await fetch(`${API}/api/detect`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
+function setMode(next) {
+  mode = next;
+  el.modeButtons.forEach((b) => {
+    const active = b.dataset.mode === next;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", String(active));
   });
-  return response.json(); // { language, confidence, note }
+  el.pasteBox.hidden = next !== "paste";
+  el.uploadBox.hidden = next !== "upload";
 }
 
-async function runCheck() {
-  let code;
-  let language;
+async function readInput() {
+  if (mode === "upload") {
+    if (!selectedFile) {
+      addStatus("Choose a .py or .java file first.", "warning");
+      return null;
+    }
+    const code = await selectedFile.text();
+    const language = selectedFile.name.toLowerCase().endsWith(".py") ? "python" : "java";
+    return { code, language, note: "", upload: selectedFile };
+  }
+
+  const code = el.code.value;
+  if (!code.trim()) {
+    addStatus("Paste some code first.", "warning");
+    return null;
+  }
+  let language = el.language.value;
+  let note = "";
+  if (language === "auto") {
+    const { data } = await postJson("/api/detect", { code });
+    if (!data.language) {
+      addStatus(`${data.note} Choose Python or Java in the dropdown.`, "warning");
+      return null;
+    }
+    language = data.language;
+    note = `Detected ${data.language} (${data.confidence} confidence). `;
+  }
+  return { code, language, note, upload: null };
+}
+
+// Returns true when the review should run. A syntax error still goes on to the review,
+// because the backend returns a corrected version for it.
+async function submitCode(input) {
   let response;
-  let detection = null;
-
-  if (selectedFile) {
-    const file = selectedFile;
-    code = await file.text();
-    language = file.name.toLowerCase().endsWith(".py") ? "python" : "java";
-    addBubble("user", textLine(`Uploaded ${file.name}`), codeBlock(code));
-    selectedFile = null;
-    fileInput.value = "";
-    codeBox.placeholder = "Enter code or upload a file";
-    pending = addBubble("assistant", textLine("Checking...", "info"));
-
+  if (input.upload) {
     const body = new FormData();
-    body.append("file", file); // the backend picks the language from the file name
+    body.append("file", input.upload);
     response = await fetch(`${API}/api/submissions/upload`, { method: "POST", body });
   } else {
-    code = codeBox.value;
-    if (!code.trim()) {
-      addBubble("assistant", textLine("Paste some code or upload a file first.", "warning"));
-      return;
-    }
-    codeBox.value = "";
-    addBubble("user", codeBlock(code));
-    pending = addBubble("assistant", textLine("Checking...", "info"));
-
-    language = languageSelect.value;
-    if (language === "auto") {
-      detection = await detectLanguage(code);
-      if (!detection.language) {
-        clearPending();
-        addBubble("assistant", textLine(`${detection.note} Choose Python or Java in the dropdown.`, "warning"));
-        return;
-      }
-      language = detection.language;
-    }
     response = await fetch(`${API}/api/submissions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ language, code }),
+      body: JSON.stringify({ language: input.language, code: input.code }),
     });
   }
 
-  clearPending();
   const data = await response.json();
-  const note = detection ? `Detected ${detection.language} (${detection.confidence} confidence).` : "";
-
   if (response.status === 422) {
-    // Show where the syntax error is, then still ask the backend for the corrected code.
-    showSyntaxError(data, code, note);
-    await reviewCode(code, language);
-    return;
+    renderSyntaxError(data, input.code, input.note);
+    return true;
   }
   if (!response.ok) {
-    addBubble("assistant", textLine(data.detail || "Something went wrong.", "warning"));
+    addStatus(data.detail || "Something went wrong.", "error");
+    return false;
+  }
+  addStatus(`${input.note}No syntax errors found in your ${data.language} code.`, "success");
+  return true;
+}
+
+async function onSubmit() {
+  resetResults();
+  resetOutput();
+  lastReport = null;
+  lastCode = "";
+  el.submit.disabled = true;
+  try {
+    const input = await readInput();
+    if (!input) return;
+    const ready = await submitCode(input);
+    if (ready) await reviewCode(input.code, input.language);
+  } catch (error) {
+    addStatus(`Cannot reach the backend. Is it running at ${API}?`, "error");
+  } finally {
+    el.submit.disabled = false;
+  }
+}
+
+// ---------- findings panel ----------
+
+function resetResults() {
+  el.results.replaceChildren();
+}
+
+function addBlock(...children) {
+  const block = node("div", "block");
+  block.append(...children);
+  el.results.append(block);
+  block.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  return block;
+}
+
+function addStatus(text, kind = "info") {
+  return addBlock(node("p", `msg ${kind}`, text));
+}
+
+function buildSnippet(code, errorLine) {
+  const lines = code.split("\n");
+  const center = errorLine || 1;
+  const pre = node("pre", "snippet");
+  for (let n = Math.max(1, center - 3); n <= Math.min(lines.length, center + 3); n++) {
+    const marker = n === center ? ">>" : "  ";
+    pre.append(node("div", n === center ? "error-line" : "", `${marker} ${String(n).padStart(4)} | ${lines[n - 1]}`));
+  }
+  return pre;
+}
+
+function renderSyntaxError(data, code, note) {
+  if (note) addStatus(note.trim(), "info");
+  const err = data.syntax_error;
+  const position = `Line ${err.line ?? "?"}${err.column ? `, column ${err.column}` : ""}`;
+  const card = node("div", "syntax-card");
+  card.append(node("h3", "", "Syntax error"), node("p", "", `${position}: ${err.message}`), buildSnippet(code, err.line));
+  addBlock(card);
+}
+
+// Severity counts for the pills. Suggestions are left out, so the counts show
+// only errors, security issues and runtime risks.
+function countExcludingSuggestions(findings) {
+  const counted = findings.filter((f) => sectionOf(f) !== "suggestions");
+  const count = (severity) => counted.filter((f) => f.severity === severity).length;
+  return { critical: count("critical"), high: count("high"), medium: count("medium"), low: count("low") };
+}
+
+function countsRow(c) {
+  const row = node("div", "counts");
+  for (const [label, n] of [["Critical", c.critical], ["High", c.high], ["Medium", c.medium], ["Low", c.low]]) {
+    row.append(node("span", "pill", `${label} ${n}`));
+  }
+  return row;
+}
+
+function findingCard(f) {
+  const card = node("article", `finding ${f.severity}`);
+  const meta = [f.category, f.owasp, f.line ? `line ${f.line}` : null].filter(Boolean).join(" · ");
+  const head = node("div", "finding-head");
+  head.append(node("span", `badge ${f.severity}`, f.severity.toUpperCase()), node("span", "finding-meta", meta));
+  card.append(
+    head,
+    node("h5", "finding-title", f.title),
+    node("p", "", f.explanation),
+    node("p", "finding-fix", `Fix: ${f.suggestion}`)
+  );
+  return card;
+}
+
+function findingSection(section, items) {
+  const wrap = node("div", "finding-section");
+  wrap.append(node("h4", "", `${section.title} (${items.length})`), node("p", "muted", section.hint));
+  for (const f of items) wrap.append(findingCard(f));
+  return wrap;
+}
+
+// beforeText is set only for the corrected-code review.
+function renderReview(data, beforeText) {
+  const isCorrected = beforeText !== null;
+  const parts = [node("h3", "", isCorrected ? "Corrected code review" : "AI review")];
+
+  const scoreRow = node("div", "score-row");
+  const box = node("div", "score-box");
+  const value = data.syntax_error || data.score === null ? "—" : String(data.score);
+  box.append(node("div", "score-value", value), node("div", "score-label", isCorrected ? "Score after fix" : "Review score"));
+  let note;
+  if (isCorrected) note = `Before fix: ${beforeText}`;
+  else if (data.syntax_error) note = "The code does not parse, so it is not scored until it is fixed.";
+  else note = "An estimate: each finding lowers the score by its severity.";
+  scoreRow.append(box, node("p", "muted", note));
+  parts.push(scoreRow);
+
+  if (!isCorrected) parts.push(countsRow(countExcludingSuggestions(data.findings)));
+
+  const visible = data.findings.filter((f) => !(isCorrected && HIDDEN_IN_CORRECTED.includes(sectionOf(f))));
+  const hasErrors = Object.keys(data.errors || {}).length > 0;
+  if (visible.length === 0 && !hasErrors) {
+    parts.push(node("p", "msg success", isCorrected ? "No errors or security issues in the corrected code." : "No issues found."));
+  }
+
+  for (const section of FINDING_SECTIONS) {
+    if (isCorrected && HIDDEN_IN_CORRECTED.includes(section.key)) continue;
+    const items = visible.filter((f) => sectionOf(f) === section.key);
+    if (items.length) parts.push(findingSection(section, items));
+  }
+
+  for (const [step, message] of Object.entries(data.errors || {})) {
+    parts.push(node("p", "msg warning", `${step} step: ${message}`));
+  }
+  addBlock(...parts);
+}
+
+async function reviewCode(code, language, withFix = true, beforeText = null) {
+  const waiting = addStatus(beforeText !== null ? "Reviewing the corrected code..." : "Reviewing with AI...", "info");
+  const { ok, data } = await postJson("/api/reviews", { code, language, with_fix: withFix });
+  waiting.remove();
+  if (!ok) {
+    addStatus(data.detail || "The AI review failed.", "error");
     return;
   }
-
-  const success = `${note ? note + " " : ""}No syntax errors found in your ${data.language} code.`;
-  addBubble("assistant", textLine(success, "success"));
-  await reviewCode(code, data.language); // the syntax check passed, so run the AI review
-}
-
-// ---------- events ----------
-
-fileInput.addEventListener("change", () => {
-  selectedFile = fileInput.files[0] || null;
-  codeBox.placeholder = selectedFile ? `Ready to check ${selectedFile.name}` : "Enter code or upload a file";
-});
-
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  sendButton.disabled = true;
-  try {
-    await runCheck();
-  } catch (error) {
-    clearPending();
-    addBubble("assistant", textLine("Cannot reach the backend. Is it running at http://127.0.0.1:8000?", "warning"));
-  } finally {
-    sendButton.disabled = false;
+  renderReview(data, beforeText);
+  if (data.fix) showFix(data.fix, data.language, scoreLabel(data));
+  if (beforeText === null) {
+    lastReport = data;
+    lastCode = code;
+    if (!el.summary.hidden) refreshSummary();
   }
-});
-
-// Hamburger button: show or hide the sidebar.
-menuToggle.addEventListener("click", () => {
-  const closed = appLayout.classList.toggle("sidebar-closed");
-  menuToggle.setAttribute("aria-expanded", String(!closed));
-});
-
-// On phones, start with the sidebar closed.
-if (window.matchMedia("(max-width: 700px)").matches) {
-  appLayout.classList.add("sidebar-closed");
-  menuToggle.setAttribute("aria-expanded", "false");
 }
+
+// ---------- corrected code panel ----------
+
+function resetOutput() {
+  el.output.textContent = "";
+  el.outputStatus.textContent = "The corrected code appears here after a review.";
+  el.outputStatus.className = "output-status muted";
+  el.changes.replaceChildren();
+  el.copy.disabled = true;
+}
+
+function showFix(fix, language, scoreText) {
+  el.output.textContent = fix.corrected_code || "";
+  el.outputStatus.textContent = fix.verified
+    ? "Checked: no syntax errors and no unsafe calls."
+    : `Not verified: ${fix.verify_message}`;
+  el.outputStatus.className = `output-status ${fix.verified ? "ok" : "bad"}`;
+  el.changes.replaceChildren(...(fix.changes || []).map((c) => node("li", "", c)));
+  el.copy.disabled = !fix.corrected_code;
+}
+
+async function onCopy() {
+  try {
+    await navigator.clipboard.writeText(el.output.textContent);
+    el.copy.textContent = "Copied";
+  } catch (error) {
+    el.copy.textContent = "Copy failed";
+  }
+  setTimeout(() => (el.copy.textContent = "Copy"), 1500);
+}
+
+// ---------- PR summary tab ----------
+
+function switchTab(name) {
+  el.tabButtons.forEach((b) => {
+    const active = b.dataset.tab === name;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
+  el.results.hidden = name !== "review";
+  el.summary.hidden = name !== "summary";
+  if (name === "summary") refreshSummary();
+}
+
+async function refreshSummary() {
+  if (!lastReport) {
+    el.summary.replaceChildren(node("p", "muted", "Run a review to create a PR summary."));
+    return;
+  }
+  el.summary.replaceChildren(node("p", "muted", "Preparing the summary..."));
+  try {
+    const { ok, data } = await postJson("/api/summary", { report: lastReport });
+    if (!ok) {
+      el.summary.replaceChildren(node("p", "msg error", data.detail || "Could not create the summary."));
+      return;
+    }
+    renderSummary(data);
+  } catch (error) {
+    el.summary.replaceChildren(node("p", "msg error", "Cannot reach the backend."));
+  }
+}
+
+function renderSummary(s) {
+  const wrap = node("div", "block");
+
+  const top = node("div", "summary-top");
+  top.append(
+    node("span", `health ${HEALTH_CLASS[s.health] || "muted"}`, s.health),
+    node("span", "summary-score", s.score === null ? "not scored" : `${s.score} / 100`)
+  );
+  wrap.append(top, node("p", "summary-overview", s.overview), countsRow(s.severity_breakdown));
+
+  const sb = s.section_breakdown;
+  wrap.append(
+    node("p", "muted", `Errors ${sb.errors} · Security ${sb.security} · Runtime risks ${sb.runtime} · Suggestions ${sb.suggestions}`)
+  );
+
+  wrap.append(node("h4", "", "Prioritized fix list"));
+  if (s.fix_list.length === 0) {
+    wrap.append(node("p", "msg success", "Nothing to fix in this code."));
+  } else {
+    const list = node("ol", "fix-list");
+    for (const item of s.fix_list) {
+      const where = item.line ? ` · line ${item.line}` : "";
+      const li = node("li", "");
+      li.append(
+        node("div", "fix-head", `${item.type} · ${item.severity.toUpperCase()}${where}`),
+        node("div", "fix-title", item.title),
+        node("div", "muted", item.action)
+      );
+      list.append(li);
+    }
+    wrap.append(list);
+  }
+
+  wrap.append(
+    node(
+      "p",
+      "muted",
+      s.fix_available
+        ? "A verified corrected version is in the Corrected code panel."
+        : "No verified corrected version yet."
+    )
+  );
+  el.summary.replaceChildren(wrap);
+}
+
+// ---------- code assistant ----------
+
+function appendChat(role, ...children) {
+  const msg = node("div", `chat-msg ${role}`);
+  msg.append(...children);
+  el.chat.append(msg);
+  msg.scrollIntoView({ behavior: "smooth", block: "end" });
+  return msg;
+}
+
+function assistantContent(data) {
+  const parts = [node("p", "", data.answer || "No answer was found.")];
+  if (data.note) parts.push(node("p", "muted", data.note));
+  return parts;
+}
+
+async function onAsk(event) {
+  event.preventDefault();
+  const question = el.question.value.trim();
+  if (question.length < 3) return;
+  el.question.value = "";
+  el.ask.disabled = true;
+  el.chat.querySelector(".chat-hint")?.remove();
+  appendChat("user", node("p", "", question));
+  const pending = appendChat("bot", node("p", "muted", "Thinking..."));
+  try {
+    const { ok, data } = await postJson("/api/assistant", { question, report: lastReport || {}, code: lastCode, k: 3 });
+    pending.remove();
+    if (!ok) {
+      appendChat("bot", node("p", "msg error", data.detail || "The assistant could not answer."));
+    } else {
+      appendChat("bot", ...assistantContent(data));
+    }
+  } catch (error) {
+    pending.remove();
+    appendChat("bot", node("p", "msg error", "Cannot reach the backend. Is it running?"));
+  } finally {
+    el.ask.disabled = false;
+  }
+}
+
+// ---------- status and events ----------
+
+async function checkHealth() {
+  try {
+    const r = await fetch(`${API}/api/health`);
+    el.status.textContent = r.ok ? "Backend connected" : "Backend error";
+    el.status.className = `status ${r.ok ? "ok" : "bad"}`;
+  } catch (error) {
+    el.status.textContent = "Backend offline";
+    el.status.className = "status bad";
+  }
+}
+
+el.modeButtons.forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+el.tabButtons.forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+el.file.addEventListener("change", () => {
+  selectedFile = el.file.files[0] || null;
+  el.fileName.textContent = selectedFile ? selectedFile.name : "No file chosen";
+});
+
+el.submit.addEventListener("click", onSubmit);
+el.code.addEventListener("keydown", (event) => {
+  if (event.ctrlKey && event.key === "Enter") onSubmit();
+});
+el.copy.addEventListener("click", onCopy);
+el.chatForm.addEventListener("submit", onAsk);
+
+setMode("paste");
+checkHealth();

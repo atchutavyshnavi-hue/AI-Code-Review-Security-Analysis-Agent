@@ -35,7 +35,7 @@ def test_orchestrator_merges_and_sorts_by_severity(monkeypatch):
     report = orchestrator.run_review("x = 1\n", "python")
     assert [f["agent"] for f in report["findings"]] == ["security", "quality"]  # critical first
     assert report["counts"]["critical"] == 1 and report["counts"]["low"] == 1
-    assert "quality" not in report["errors"] and "security" not in report["errors"]
+    assert report["errors"] == {}
 
 
 def test_one_failing_agent_keeps_the_other_results(monkeypatch):
@@ -49,19 +49,6 @@ def test_one_failing_agent_keeps_the_other_results(monkeypatch):
     assert "quality" in report["errors"] and "429" in report["errors"]["quality"]
 
 
-def test_review_endpoint_refuses_invalid_code_without_calling_the_model(client, monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-
-    def must_not_run(prompt):
-        raise AssertionError("the model should not be called for invalid code")
-
-    monkeypatch.setattr(quality_agent, "generate_json", must_not_run)
-    monkeypatch.setattr(security_agent, "generate_json", must_not_run)
-    r = client.post("/api/reviews", json={"code": "def f(:\n    pass\n", "language": "python"})
-    assert r.status_code == 422
-    assert r.json()["syntax_error"]["line"] == 1
-
-
 def test_review_endpoint_returns_findings(client, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setattr(quality_agent, "generate_json", lambda prompt: QUALITY_ANSWER)
@@ -73,7 +60,6 @@ def test_review_endpoint_returns_findings(client, monkeypatch):
 
 def test_review_endpoint_says_when_key_is_missing(client, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     r = client.post("/api/reviews", json={"code": "x = 1\n", "language": "python"})
     assert r.status_code == 503
     assert "GEMINI_API_KEY" in r.json()["detail"]

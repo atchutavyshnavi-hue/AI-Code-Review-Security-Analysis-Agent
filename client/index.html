@@ -1,52 +1,91 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ai-code-Review</title>
-    <link rel= "stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Code Review & Security Analysis Agent</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div class="app">
-        <!-- side bar  -->
-        <aside class="sidebar">
-            <div class="theme-toggle">
-                <span></span>
-            </div>
-            <button class="newchat">+ New Chat</button>
-            <div class="sectiontitle"> ⌕ Search History</div>
-            <input class="search" type="search" placeholder="Search here....">
-            <div class="sectiontitle">History</div>
-            <ul id="history" class="history"></ul>
-        </aside>
-        <main class="main">
-            <header class="topbar">
-                <botton class="hamburger" id="menu-toggle" aria-label="Toggle sidebar" aria-expanded="true">☰</botton>
-                <a href="#">
-                    Docs
-                </a>
-                <a href="#">
-                    Export report
-                </a>
-            </header>
-            <section class="content" id="result">
-                <h1> What code should be reviwed?</h1>
-            </section>
-            <form class="composer" id="composer">
-                <label class="icon-btn" title="upload file">
-                    ⬆
-                    <input type="file" id="file" accept=".py,.java" hidden>
-                </label>
-                <textarea id="code" rows="1" placeholder="Enter or upload here"></textarea>
-                <select id="language">
-                    <option value="auto" selected>Detect automatically</option>
-                    <option value="python">Python</option>
-                    <option value="java">Java</option>
-                </select>
-                <button type="submit" class="icon-btn send" title="Submit code">➤</button>
-            </form>
-        </main>
-    </div>
-    <script src="app.js"></script>
+  <header class="topbar">
+    <h1>AI Code Review & Security Analysis Agent</h1>
+    <span id="status" class="status">Checking backend...</span>
+  </header>
+
+  <main class="layout">
+    <section class="column">
+      <div class="card input-card">
+        <div class="segmented" role="group" aria-label="Input method">
+          <button type="button" class="mode-btn active" data-mode="paste" aria-pressed="true">Paste</button>
+          <button type="button" class="mode-btn" data-mode="upload" aria-pressed="false">File Upload</button>
+        </div>
+
+        <div class="toolbar">
+          <label for="language">Language</label>
+          <select id="language">
+            <option value="auto">Auto-detect</option>
+            <option value="python">Python</option>
+            <option value="java">Java</option>
+          </select>
+        </div>
+
+        <div id="paste-box">
+          <textarea id="code" spellcheck="false" placeholder="Paste the code here"></textarea>
+        </div>
+
+        <div id="upload-box" hidden>
+          <label class="dropzone" for="file">
+            <span class="dz-title">Choose a .py or .java file</span>
+            <span id="file-name" class="muted">No file chosen</span>
+          </label>
+          <input id="file" type="file" accept=".py,.java" hidden>
+        </div>
+
+        <button type="button" id="submit" class="primary">Submit</button>
+      </div>
+
+      <div class="card output-card">
+        <div class="card-head">
+          <h2>Corrected code</h2>
+          <button type="button" id="copy" class="ghost" disabled>Copy</button>
+        </div>
+        <p id="output-status" class="output-status muted">The corrected code appears here after a review.</p>
+        <pre id="output" class="code-output"></pre>
+        <ul id="changes" class="changes"></ul>
+      </div>
+    </section>
+
+    <section class="column">
+      <div class="card results-card">
+        <div class="card-head">
+          <h2>Review results</h2>
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab active" data-tab="review" role="tab" aria-selected="true">Findings</button>
+            <button type="button" class="tab" data-tab="summary" role="tab" aria-selected="false">PR summary</button>
+          </div>
+        </div>
+        <div id="results" class="results">
+          <p class="muted">Your review results will appear here.</p>
+        </div>
+        <div id="summary" class="results" hidden>
+          <p class="muted">Run a review to create a PR summary.</p>
+        </div>
+      </div>
+
+      <div class="card assistant-card">
+        <h2>Code assistant</h2>
+        <p class="muted">Ask follow-up questions about the findings. Answers use the review and the OWASP knowledge base.</p>
+        <div id="chat" class="chat">
+          <p class="muted chat-hint">For example: How do I fix the SQL injection?</p>
+        </div>
+        <form id="chat-form" class="chat-form">
+          <input id="question" type="text" placeholder="Ask about these findings" autocomplete="off">
+          <button type="submit" id="ask" class="secondary">Send</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
 </body>
 </html>
