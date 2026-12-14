@@ -42,12 +42,14 @@ const el = {
   question: $("question"),
   ask: $("ask"),
   status: $("status"),
+  downloadReport: $("download-report"),
 };
 
 let mode = "paste";
 let selectedFile = null;
 let lastReport = null; // the original review, used by the PR summary and the assistant
 let lastCode = ""; // the reviewed code, sent to the assistant
+let lastFileName = null; // the uploaded file's name, used in the PDF report
 
 // ---------- helpers ----------
 
@@ -157,10 +159,13 @@ async function onSubmit() {
   resetOutput();
   lastReport = null;
   lastCode = "";
+  lastFileName = null;
+  el.downloadReport.disabled = true;
   el.submit.disabled = true;
   try {
     const input = await readInput();
     if (!input) return;
+    lastFileName = input.upload ? input.upload.name : null;
     const ready = await submitCode(input);
     if (ready) await reviewCode(input.code, input.language);
   } catch (error) {
@@ -294,6 +299,7 @@ async function reviewCode(code, language, withFix = true, beforeText = null) {
   if (beforeText === null) {
     lastReport = data;
     lastCode = code;
+    el.downloadReport.disabled = false;
     if (!el.summary.hidden) refreshSummary();
   }
 }
@@ -314,7 +320,10 @@ function showFix(fix, language, scoreText) {
     ? "Checked: no syntax errors and no unsafe calls."
     : `Not verified: ${fix.verify_message}`;
   el.outputStatus.className = `output-status ${fix.verified ? "ok" : "bad"}`;
-  el.changes.replaceChildren(...(fix.changes || []).map((c) => node("li", "", c)));
+  el.changes.replaceChildren(
+    ...(fix.changes || []).map((c) => node("li", "", c)),
+    ...(fix.warnings || []).map((w) => node("li", "warning-item", `Warning: ${w}`))
+  );
   el.copy.disabled = !fix.corrected_code;
 }
 
@@ -404,6 +413,37 @@ function renderSummary(s) {
   el.summary.replaceChildren(wrap);
 }
 
+// ---------- PDF report ----------
+
+async function onDownloadReport() {
+  if (!lastReport) return;
+  const label = el.downloadReport.textContent;
+  el.downloadReport.disabled = true;
+  el.downloadReport.textContent = "Preparing PDF...";
+  try {
+    const r = await fetch(`${API}/api/report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ report: lastReport, code: lastCode, filename: lastFileName }),
+    });
+    if (!r.ok) throw new Error((await r.json()).detail || "Could not create the report.");
+    const url = URL.createObjectURL(await r.blob());
+    const link = document.createElement("a");
+    const stem = (lastFileName || "code").replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]+/g, "_");
+    link.href = url;
+    link.download = `code_review_${stem}.pdf`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    addStatus(error.message || "Cannot reach the backend.", "error");
+  } finally {
+    el.downloadReport.textContent = label;
+    el.downloadReport.disabled = !lastReport;
+  }
+}
+
 // ---------- code assistant ----------
 
 function appendChat(role, ...children) {
@@ -471,6 +511,7 @@ el.code.addEventListener("keydown", (event) => {
   if (event.ctrlKey && event.key === "Enter") onSubmit();
 });
 el.copy.addEventListener("click", onCopy);
+el.downloadReport.addEventListener("click", onDownloadReport);
 el.chatForm.addEventListener("submit", onAsk);
 
 setMode("paste");

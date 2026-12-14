@@ -15,6 +15,8 @@ from app.agents.quality_agent import review_quality
 from app.agents.remediation_agent import suggest_fix
 from app.agents.review import LANGUAGE_NAMES, SEVERITIES, SEVERITY_ORDER, Finding
 from app.agents.security_agent import review_security
+from app.agents.severity import calibrate_findings
+from app.rag.context import security_context
 from app.submission.validator import SyntaxErrorInfo
 
 
@@ -122,10 +124,12 @@ def run_review(code: str, language: str, with_fix: bool = True) -> dict:
     findings: list[Finding] = []
     errors: dict[str, str] = {}
 
+    context = security_context(code)  # OWASP guidance for the Security agent; empty if unavailable
+
     with ThreadPoolExecutor(max_workers=3) as pool:
         jobs = {
             "quality": pool.submit(review_quality, code, name),
-            "security": pool.submit(review_security, code, name),
+            "security": pool.submit(review_security, code, name, context),
             "compile": pool.submit(run_compile_check, code, language),
         }
         for agent, job in jobs.items():
@@ -141,7 +145,9 @@ def run_review(code: str, language: str, with_fix: bool = True) -> dict:
             else:
                 findings.extend(result)
 
-    findings.sort(key=lambda f: SEVERITY_ORDER[f.severity])
+    # Same vulnerability type -> same severity and OWASP category; drop duplicate findings.
+    findings = calibrate_findings(findings)
+    findings.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.line or 0))
     finding_dicts = [asdict(f) for f in findings]
 
     fix = None

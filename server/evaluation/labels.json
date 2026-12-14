@@ -1,0 +1,154 @@
+{
+  "_about": "Expected findings for each sample. 'at' is text on the line where the issue is; the line number is worked out from it. A finding matches a label when it comes from the right agent, is within 3 lines, and mentions one of the keywords. 'questions' check the Code Assistant: the answer should mention one of the keywords, and retrieval should find one of the expected documents.",
+  "py_simple_calculator.py": {
+    "language": "python",
+    "complexity": "simple",
+    "description": "Command-line calculator that evaluates user input.",
+    "expected": [
+      {"agent": "security", "type": "Code injection via eval", "at": "return eval(expression)", "severity": "critical", "owasp": "A05",
+       "keywords": ["eval", "code injection", "arbitrary code"]},
+      {"agent": "quality", "type": "Bare except that swallows errors", "at": "except:", "severity": "medium",
+       "keywords": ["except", "swallow", "silently", "error handling", "exception"]}
+    ],
+    "questions": [
+      {"q": "How do I fix the eval problem in this code?", "keywords": ["literal_eval", "parser", "parse", "ast", "operator"],
+       "sources": ["cs-injection_prevention", "top10-a05", "cs-input_validation", "cs-os_command_injection_defense"]}
+    ]
+  },
+  "py_medium_accounts.py": {
+    "language": "python",
+    "complexity": "medium",
+    "description": "Account service with login, tags, report export and config reading.",
+    "expected": [
+      {"agent": "security", "type": "Hardcoded secret key", "at": "SECRET_KEY = ", "severity": "high", "owasp": "A04",
+       "keywords": ["hardcoded", "hard-coded", "secret", "key"]},
+      {"agent": "security", "type": "Weak password hashing (MD5)", "at": "hashlib.md5", "severity": "high", "owasp": "A04",
+       "keywords": ["md5", "weak hash", "password hash", "hashing"]},
+      {"agent": "security", "type": "SQL injection via f-string", "at": "cursor.execute(f\"SELECT", "severity": "critical", "owasp": "A05",
+       "keywords": ["sql injection", "sql", "injection"]},
+      {"agent": "security", "type": "OS command injection", "at": "os.system(", "severity": "critical", "owasp": "A05",
+       "keywords": ["command injection", "os.system", "shell", "command"]},
+      {"agent": "quality", "type": "Mutable default argument", "at": "def add_tags(user_id, tags=[])", "severity": "high",
+       "keywords": ["mutable default", "default argument", "tags=[]", "mutable"]},
+      {"agent": "quality", "type": "File not closed", "at": "f = open(path)", "severity": "medium",
+       "keywords": ["close", "with", "resource", "leak", "context manager"]},
+      {"agent": "quality", "type": "Database connections not closed", "at": "conn = get_connection()", "severity": "medium",
+       "keywords": ["close", "connection", "resource", "leak", "context manager"]}
+    ],
+    "questions": [
+      {"q": "Why is the find_user query dangerous and how do I fix it?", "keywords": ["parameter", "placeholder", "?"],
+       "sources": ["cs-sql_injection_prevention", "cs-query_parameterization", "top10-a05"]},
+      {"q": "How should I store the user passwords instead of MD5?", "keywords": ["bcrypt", "argon2", "pbkdf2", "scrypt"],
+       "sources": ["cs-password_storage", "top10-a04"]}
+    ]
+  },
+  "py_complex_documents.py": {
+    "language": "python",
+    "complexity": "complex",
+    "description": "Flask document-sharing service with upload, download, greeting, password reset and delete.",
+    "expected": [
+      {"agent": "security", "type": "Unsafe deserialization with pickle", "at": "pickle.loads(data)", "severity": "critical", "owasp": "A08",
+       "keywords": ["pickle", "deserializ"]},
+      {"agent": "security", "type": "Path traversal in download", "at": "send_file(os.path.join", "severity": "high", "owasp": "A01",
+       "keywords": ["path traversal", "directory traversal", "traversal", "path"]},
+      {"agent": "security", "type": "XSS / template injection", "at": "render_template_string(", "severity": "high", "owasp": "A05",
+       "keywords": ["xss", "cross-site scripting", "cross site scripting", "template injection", "ssti", "injection"]},
+      {"agent": "security", "type": "Insecure random reset token", "at": "random.randint(", "severity": "medium", "owasp": "A04",
+       "keywords": ["random", "predictable", "token"]},
+      {"agent": "security", "type": "Missing authorization on delete", "at": "def delete(doc_id)", "severity": "high", "owasp": "A01",
+       "keywords": ["authoriz", "access control", "authentication", "permission", "owner"]},
+      {"agent": "security", "type": "Debug mode enabled", "at": "app.run(debug=True)", "severity": "medium", "owasp": "A02",
+       "keywords": ["debug"]},
+      {"agent": "quality", "type": "Duplicated logic in summarise functions", "at": "def summarise_shared(", "severity": "medium",
+       "keywords": ["duplicat", "repeated", "same logic", "dry"]},
+      {"agent": "quality", "type": "Deep nesting", "at": "if include_archived or not d.get(\"archived\"):", "line_tolerance": 6, "severity": "medium",
+       "keywords": ["nest", "complex", "indent"]},
+      {"agent": "quality", "type": "Long parameter list", "at": "def summarise(docs, owner, kind, limit, include_archived, sort_by):", "severity": "low",
+       "keywords": ["parameter", "argument"]},
+      {"agent": "quality", "type": "Global mutable state", "at": "documents = {}", "severity": "medium",
+       "keywords": ["global", "in-memory", "module-level", "state", "shared"]}
+    ],
+    "questions": [
+      {"q": "Is it safe to load the uploaded file with pickle?", "keywords": ["json", "untrusted", "never", "not safe", "unsafe"],
+       "sources": ["cs-deserialization", "top10-a08"]},
+      {"q": "How do I stop users from downloading files outside the upload folder?", "keywords": ["basename", "secure_filename", "realpath", "resolve", "abspath", "allowlist", "normalize"],
+       "sources": ["cs-input_validation", "top10-a01", "cs-file_upload"]}
+    ]
+  },
+  "py_clean_inventory.py": {
+    "language": "python",
+    "complexity": "clean",
+    "description": "Inventory helpers written with parameterized queries, closed connections and logged errors. Used to count false alarms.",
+    "expected": [],
+    "questions": []
+  },
+  "JavaSimpleGrades.java": {
+    "language": "java",
+    "complexity": "simple",
+    "description": "Grade utilities with only quality problems (no security issues).",
+    "expected": [
+      {"agent": "quality", "type": "Integer division loses precision", "at": "return t / l.size();", "severity": "high",
+       "keywords": ["integer division", "division", "precision", "truncat", "cast"]},
+      {"agent": "quality", "type": "Division by zero on empty list", "at": "return t / l.size();", "severity": "medium",
+       "keywords": ["empty", "zero", "arithmeticexception"]},
+      {"agent": "quality", "type": "Unclear names (l, t, s)", "at": "public static double avg(List<Integer> l)", "severity": "low",
+       "keywords": ["name", "naming", "descriptive", "unclear"]},
+      {"agent": "quality", "type": "Magic numbers for grade limits", "at": "if (s >= 90)", "line_tolerance": 4, "severity": "low",
+       "keywords": ["magic", "constant", "hardcoded", "threshold"]}
+    ],
+    "questions": [
+      {"q": "Why does avg return the wrong value for some lists?", "keywords": ["integer division", "double", "cast"],
+       "sources": []}
+    ]
+  },
+  "JavaMediumUserDao.java": {
+    "language": "java",
+    "complexity": "medium",
+    "description": "JDBC data access object for users and orders.",
+    "expected": [
+      {"agent": "security", "type": "Hardcoded database password", "at": "DB_PASSWORD = \"Admin@123\"", "severity": "high", "owasp": "A04",
+       "keywords": ["hardcoded", "hard-coded", "password", "credential", "secret"]},
+      {"agent": "security", "type": "SQL injection in findEmail", "at": "\"SELECT email FROM users WHERE name = '\"", "severity": "critical", "owasp": "A05",
+       "keywords": ["sql injection", "sql", "injection"]},
+      {"agent": "security", "type": "SQL injection in countOrders", "at": "\"SELECT COUNT(*) FROM orders WHERE user_id = \"", "severity": "critical", "owasp": "A05",
+       "keywords": ["sql injection", "sql", "injection"]},
+      {"agent": "quality", "type": "Empty catch block", "at": "} catch (SQLException e) {", "severity": "medium",
+       "keywords": ["empty catch", "swallow", "ignored", "catch", "exception"]},
+      {"agent": "quality", "type": "Connections and statements not closed", "at": "Connection conn = DriverManager.getConnection", "severity": "high",
+       "keywords": ["close", "try-with-resources", "resource", "leak"]}
+    ],
+    "questions": [
+      {"q": "How do I rewrite findEmail so it is not vulnerable?", "keywords": ["preparedstatement", "prepared statement", "?"],
+       "sources": ["cs-sql_injection_prevention", "cs-query_parameterization", "top10-a05"]}
+    ]
+  },
+  "JavaComplexFileService.java": {
+    "language": "java",
+    "complexity": "complex",
+    "description": "File service with conversion, settings loading, file access, password hashing, tokens and data processing.",
+    "expected": [
+      {"agent": "security", "type": "OS command injection via Runtime.exec", "at": "Runtime.getRuntime().exec(", "severity": "critical", "owasp": "A05",
+       "keywords": ["command injection", "runtime.exec", "exec", "command"]},
+      {"agent": "security", "type": "Unsafe deserialization with ObjectInputStream", "at": "new ObjectInputStream(", "severity": "critical", "owasp": "A08",
+       "keywords": ["deserializ", "objectinputstream", "readobject"]},
+      {"agent": "security", "type": "Path traversal", "at": "return new File(BASE_DIR + name);", "severity": "high", "owasp": "A01",
+       "keywords": ["path traversal", "directory traversal", "traversal", "path"]},
+      {"agent": "security", "type": "MD5 password hashing", "at": "MessageDigest.getInstance(\"MD5\")", "severity": "high", "owasp": "A04",
+       "keywords": ["md5", "weak hash", "hash"]},
+      {"agent": "security", "type": "Insecure random token", "at": "Random r = new Random();", "severity": "medium", "owasp": "A04",
+       "keywords": ["random", "securerandom", "predictable"]},
+      {"agent": "quality", "type": "Deep nesting in process", "at": "if (data.get(key) > 0) {", "line_tolerance": 6, "severity": "medium",
+       "keywords": ["nest", "complex"]},
+      {"agent": "quality", "type": "Broad catch with printStackTrace", "at": "} catch (Exception e) {", "severity": "medium",
+       "keywords": ["catch", "exception", "printstacktrace", "broad", "generic"]},
+      {"agent": "quality", "type": "Stream not closed", "at": "new ObjectInputStream(", "severity": "medium",
+       "keywords": ["close", "try-with-resources", "resource", "leak"]},
+      {"agent": "quality", "type": "Unused process result", "at": "Process p = ", "severity": "low",
+       "keywords": ["unused", "never used", "wait", "process"]}
+    ],
+    "questions": [
+      {"q": "What should I use instead of Runtime.exec with the file name?", "keywords": ["processbuilder", "allowlist", "validate", "list of arguments", "array"],
+       "sources": ["cs-os_command_injection_defense", "top10-a05"]}
+    ]
+  }
+}

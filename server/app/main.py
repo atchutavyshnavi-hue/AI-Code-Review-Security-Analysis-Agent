@@ -1,4 +1,4 @@
-"""FastAPI app: Code Submission Module (Milestone 1, Task 3).
+"""FastAPI app: AI Code Review & Security Analysis Agent (Milestones 1-4).
 
 Run with:  uvicorn app.main:app --reload   (from the backend folder)
 API docs:  http://127.0.0.1:8000/docs
@@ -41,8 +41,9 @@ from app.submission.validator import EXTENSION_TO_LANGUAGE, language_from_filena
 
 app = FastAPI(
     title="AI Code Review & Security Analysis Agent",
-    version="0.1.0",
-    description="Milestone 1: code submission with syntax validation for Python and Java.",
+    version="1.0.0",
+    description="Multi-agent code review for Python and Java: syntax and compile checks, code quality and "
+    "OWASP security agents, verified corrected code, PR summary, PDF report and a code assistant.",
 )
 
 # Lets a browser frontend (e.g. React on another port) call the API during development.

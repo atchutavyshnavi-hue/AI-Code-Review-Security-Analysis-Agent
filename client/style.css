@@ -504,3 +504,9 @@ input:focus {
   .topbar { padding: 14px 16px; }
   .results-card { max-height: none; }
 }
+
+/* ---------- PDF report (Milestone 4) ---------- */
+
+.report-btn { padding: 6px 14px; font-size: 14px; }
+.card-head { flex-wrap: wrap; gap: 10px; }
+.warning-item { color: #b54708; }

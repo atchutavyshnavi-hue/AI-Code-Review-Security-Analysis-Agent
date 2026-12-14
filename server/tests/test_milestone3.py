@@ -51,14 +51,28 @@ def test_assistant_uses_the_llm_answer(monkeypatch):
     assert result["answer"] == "Use parameters."
 
 
-def test_assistant_falls_back_to_passages_when_llm_fails(monkeypatch):
+def test_assistant_falls_back_to_findings_when_llm_fails(monkeypatch):
     def down(prompt):
         raise LLMError("Gemini returned 429")
 
     monkeypatch.setattr(assistant, "generate_json", down)
     result = assistant.answer_question("How do I fix SQL injection?", REPORT["findings"], PASSAGES)
-    assert result["mode"] == "passages"
+    assert result["mode"] == "fallback"
     assert "429" in result["note"]
+    assert result["answer"].startswith("Main issues:")
+
+
+def test_assistant_prompt_includes_the_code_and_asks_for_short_answers(monkeypatch):
+    seen = {}
+
+    def fake(prompt):
+        seen["prompt"] = prompt
+        return {"answer": "Line 2 is unsafe."}
+
+    monkeypatch.setattr(assistant, "generate_json", fake)
+    assistant.answer_question("Is this safe?", [], [], code="import os\nos.system(x)", language="python")
+    assert "os.system(x)" in seen["prompt"]
+    assert "at most 3 sentences" in seen["prompt"]
 
 
 class FakeRetriever:
@@ -78,3 +92,4 @@ def test_assistant_endpoint_works_without_knowledge_base(client, monkeypatch):
     r = client.post("/api/assistant", json={"question": "Is this safe?", "report": REPORT})
     assert r.status_code == 200
     assert r.json()["answer"] == "Looks fine."
+    assert "sources" not in r.json()

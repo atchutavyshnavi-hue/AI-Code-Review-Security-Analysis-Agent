@@ -60,6 +60,7 @@ def test_review_endpoint_returns_findings(client, monkeypatch):
 
 def test_review_endpoint_says_when_key_is_missing(client, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     r = client.post("/api/reviews", json={"code": "x = 1\n", "language": "python"})
     assert r.status_code == 503
     assert "GEMINI_API_KEY" in r.json()["detail"]

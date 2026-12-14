@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Code Review & Security Analysis Agent</title>
+  <title>AI Code Review Agent</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <h1>AI Code Review & Security Analysis Agent</h1>
+    <h1>AI Code Review Agent</h1>
     <span id="status" class="status">Checking backend...</span>
   </header>
 
@@ -63,6 +63,7 @@
             <button type="button" class="tab active" data-tab="review" role="tab" aria-selected="true">Findings</button>
             <button type="button" class="tab" data-tab="summary" role="tab" aria-selected="false">PR summary</button>
           </div>
+          <button type="button" id="download-report" class="secondary report-btn" disabled>Download PDF report</button>
         </div>
         <div id="results" class="results">
           <p class="muted">Your review results will appear here.</p>

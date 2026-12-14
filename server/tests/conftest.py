@@ -2,7 +2,8 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-
+# Tests do not load the real knowledge base for the Security agent (much faster, no model download).
+os.environ["SECURITY_RAG"] = "0"
 import pytest
 
 # Use a throwaway database for tests; must be set before the app is imported.

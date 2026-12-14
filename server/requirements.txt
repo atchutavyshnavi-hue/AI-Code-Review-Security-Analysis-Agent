@@ -4,6 +4,11 @@ python-multipart>=0.0.9
 pydantic>=2.6
 javalang>=0.13
 python-dotenv>=1.0
+pyflakes>=3.2
+
+# PDF report (Milestone 4)
+reportlab>=4.0
+pypdf>=4.0
 
 # knowledge base / RAG (Task 4)
 chromadb>=0.5
