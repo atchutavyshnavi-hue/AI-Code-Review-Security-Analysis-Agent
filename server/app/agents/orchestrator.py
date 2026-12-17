@@ -6,12 +6,15 @@ syntax error as a finding and asks the remediation agent for a fixed copy.
 
 from __future__ import annotations
 
+import math
+
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
 from app.agents.compile_check import CompileIssue, run_compile_check
 from app.agents.llm import LLMError
 from app.agents.quality_agent import review_quality
+from app.agents.fix_mapping import attach_fix_snippets
 from app.agents.remediation_agent import suggest_fix
 from app.agents.review import LANGUAGE_NAMES, SEVERITIES, SEVERITY_ORDER, Finding
 from app.agents.security_agent import review_security
@@ -34,11 +37,23 @@ SYNTAX_EXPLANATION = (
 
 
 def score_findings(findings: list[Finding]) -> int:
-    """A rule-based score from 0 to 100: 100 minus a penalty for each finding by severity.
+    """A rule-based score from 0 to 100, from the findings' severity penalties.
+
+    score = 100 x e^(-penalty / 100), where penalty is 25 per critical, 10 per high, 5 per medium
+    and 2 per low finding. Suggestions (style, naming and design) are not counted, so code that
+    has only suggestions scores 100. One finding costs about the same as before (one high: 90), but the
+    score falls more slowly as findings pile up, so very bad code is still told apart from bad
+    code instead of every such file scoring 0.
 
     This estimates how much the AI found. It is not a guarantee that the code is correct.
     """
-    return max(0, 100 - sum(SEVERITY_PENALTY[f.severity] for f in findings))
+    penalty = sum(SEVERITY_PENALTY[f.severity] for f in findings if not is_suggestion(f))
+    return round(100 * math.exp(-penalty / 100))
+
+
+def is_suggestion(f: Finding) -> bool:
+    """Style, naming and design findings: shown, but not counted in the score."""
+    return f.agent == "quality" and f.category.lower() != "error handling"
 
 
 def _counts(findings: list[Finding]) -> dict[str, int]:
@@ -101,6 +116,7 @@ def run_syntax_review(code: str, language: str, error: SyntaxErrorInfo, with_fix
             fix = suggest_fix(code, language, name, finding_dicts)
         except LLMError as exc:
             errors["remediation"] = str(exc)
+    attach_fix_snippets(finding_dicts, code, fix)
 
     return {
         "language": language,
@@ -156,6 +172,7 @@ def run_review(code: str, language: str, with_fix: bool = True) -> dict:
             fix = suggest_fix(code, language, name, finding_dicts)
         except LLMError as exc:
             errors["remediation"] = str(exc)
+    attach_fix_snippets(finding_dicts, code, fix)
 
     # The score is only meaningful if both analysis agents finished.
     analysis_failed = "quality" in errors or "security" in errors

@@ -20,6 +20,7 @@ class Finding:
     explanation: str
     suggestion: str
     owasp: str | None = None
+    cwe: str | None = None  # e.g. "CWE-89", set by the severity rules for known vulnerability types
 
 
 def number_lines(code: str) -> str:

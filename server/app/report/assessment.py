@@ -10,15 +10,43 @@ from app.agents.pr_summary import SECTION_LABELS, build_summary, section_of
 from app.agents.review import SEVERITIES, SEVERITY_ORDER
 
 PHASES = [
-    ("Phase 1: Fix immediately",
+    ("Phase 1: Fix immediately", "Before merge",
      "Errors that stop the code from running and critical vulnerabilities. Do not merge until these are fixed."),
-    ("Phase 2: Fix before release",
+    ("Phase 2: Fix before release", "Before the next release",
      "Remaining security issues and high-severity runtime risks."),
-    ("Phase 3: Improve reliability",
+    ("Phase 3: Improve reliability", "Next sprint",
      "Runtime risks that can fail on some inputs."),
-    ("Phase 4: Clean up",
+    ("Phase 4: Clean up", "Planned maintenance",
      "Suggestions on style, naming and design. Plan them into normal work."),
 ]
+
+# Severity definitions used in the report (the same rubric the agents are given).
+SEVERITY_DEFINITIONS = [
+    ("critical", "An attacker can run code or commands, read or change data, or take over accounts; "
+                 "or the code does not run.", "Fix before merge"),
+    ("high", "A serious vulnerability, or a bug that gives wrong results or crashes in normal use.",
+     "Fix before release"),
+    ("medium", "A weakness that needs extra conditions to be exploited, or a problem that makes bugs likely.",
+     "Fix in the next sprint"),
+    ("low", "Style, naming or a minor improvement with no direct risk.", "Planned maintenance"),
+]
+
+SECTION_PREFIX = {"errors": "ERR", "security": "SEC", "runtime": "RUN", "suggestions": "SUG"}
+
+
+def report_ids(findings: list[dict]) -> dict[int, str]:
+    """Report IDs (SEC-01, ERR-01, ...) for the findings, numbered per section in list order.
+    Keyed by the finding's position in the list."""
+    counters: dict[str, int] = {}
+    ids = {}
+    order = sorted(range(len(findings)), key=lambda i: (
+        list(SECTION_PREFIX).index(section_of(findings[i])),
+        SEVERITY_ORDER.get(findings[i].get("severity"), 9), findings[i].get("line") or 0))
+    for i in order:
+        prefix = SECTION_PREFIX[section_of(findings[i])]
+        counters[prefix] = counters.get(prefix, 0) + 1
+        ids[i] = f"{prefix}-{counters[prefix]:02d}"
+    return ids
 
 
 def phase_of(finding: dict) -> int:
@@ -35,10 +63,13 @@ def phase_of(finding: dict) -> int:
 
 def build_roadmap(findings: list[dict]) -> list[dict]:
     """Group the findings into ordered phases. Empty phases are left out."""
-    phases = [{"title": t, "description": d, "items": []} for t, d in PHASES]
+    phases = [{"title": t, "timeframe": tf, "description": d, "items": []} for t, tf, d in PHASES]
+    ids = report_ids(findings)
+    position = {id(f): i for i, f in enumerate(findings)}
     ordered = sorted(findings, key=lambda f: (SEVERITY_ORDER.get(f.get("severity"), 9), f.get("line") or 0))
     for f in ordered:
         phases[phase_of(f)]["items"].append({
+            "id": ids[position[id(f)]],
             "severity": f.get("severity"),
             "type": SECTION_LABELS[section_of(f)],
             "line": f.get("line"),

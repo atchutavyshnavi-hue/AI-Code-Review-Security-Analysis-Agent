@@ -13,6 +13,10 @@ SECTION_PRIORITY = {"errors": 0, "security": 1, "runtime": 2, "suggestions": 3}
 SECTION_LABELS = {"errors": "Error", "security": "Security", "runtime": "Runtime risk", "suggestions": "Suggestion"}
 
 
+def plural(n: int, word: str, many: str | None = None) -> str:
+    return f"{n} {word if n == 1 else (many or word + 's')}"
+
+
 def section_of(finding: dict) -> str:
     """The same grouping the portal uses for its sections."""
     if finding.get("agent") in ("syntax", "compile"):
@@ -61,16 +65,16 @@ def build_summary(report: dict) -> dict:
     elif total == 0 and sections["suggestions"] == 0:
         overview = "No issues were found in this code."
     elif total == 0:
-        overview = f"No errors, security issues or runtime risks. {sections['suggestions']} suggestion(s) to consider."
+        overview = f"No errors, security issues or runtime risks. {plural(sections['suggestions'], 'suggestion')} to consider."
     else:
         parts = [
-            f"{total} finding(s): {counts.get('critical', 0)} critical, {counts.get('high', 0)} high, "
+            f"{plural(total, 'finding')}: {counts.get('critical', 0)} critical, {counts.get('high', 0)} high, "
             f"{counts.get('medium', 0)} medium and {counts.get('low', 0)} low."
         ]
         if sections["errors"]:
-            parts.append(f"{sections['errors']} error(s) stop the code from running.")
+            parts.append(f"{plural(sections['errors'], 'error')} {'stops' if sections['errors'] == 1 else 'stop'} the code from running.")
         if sections["security"]:
-            parts.append(f"{sections['security']} security issue(s) need attention before release.")
+            parts.append(f"{plural(sections['security'], 'security issue')} {'needs' if sections['security'] == 1 else 'need'} attention before release.")
         overview = " ".join(parts)
 
     ordered = sorted(

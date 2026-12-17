@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from app.agents.llm import generate_json
+from app.agents.llm import LLMError, generate_json
 from app.agents.review import number_lines
 from app.submission.validator import validate
 
@@ -64,8 +64,45 @@ def find_forbidden_calls(code: str, language: str) -> list[str]:
     return [name for name, pattern in FORBIDDEN_CALLS.get(language, []) if re.search(pattern, code)]
 
 
+REPAIR_PROMPT = """The corrected {language} code below does not pass the check: {problem}
+Fix only that problem. Keep every other line exactly as it is.
+Return ONLY a JSON object: {{"corrected_code": "<the complete corrected code>"}}
+
+Code, with line numbers:
+{numbered_code}
+"""
+
+
+def _check(code: str, corrected: str, language: str) -> str:
+    """Why the corrected code cannot be used, or "" if it passes."""
+    if not corrected:
+        return "The model returned no code."
+    # A long program returned on one line means the model lost the line breaks.
+    if code.count("\n") > 2 and corrected.count("\n") == 0:
+        return "The model removed the line breaks, so the code cannot be used. Run the review again."
+    check = validate(corrected, language)
+    if not check.is_valid:
+        where = f" (line {check.error.line})" if check.error.line else ""
+        return f"{check.error.message}{where}"
+    forbidden = find_forbidden_calls(corrected, language)
+    if forbidden:
+        return f"The corrected code still uses unsafe calls: {', '.join(forbidden)}. Run the review again."
+    return ""
+
+
+def _repair(corrected: str, language_name: str, problem: str) -> str:
+    """One more attempt: give the model the exact problem and ask it to fix only that."""
+    data = generate_json(REPAIR_PROMPT.format(language=language_name, problem=problem,
+                                              numbered_code=number_lines(corrected)))
+    return str(data.get("corrected_code", "")).strip()
+
+
 def suggest_fix(code: str, language: str, language_name: str, findings: list[dict]) -> dict:
-    """Return corrected code, the changes made, and whether the corrected code parses and is safe."""
+    """Return corrected code, the changes made, and whether the corrected code parses and is safe.
+
+    If the first corrected code fails the check (for example a syntax error), the model gets
+    the exact error and one more try to repair it (Milestone 4).
+    """
     summary = "\n".join(
         f"- line {f.get('line') or '?'}: [{f['severity']}] {f['title']}. Fix: {f['suggestion']}"
         for f in findings
@@ -77,26 +114,23 @@ def suggest_fix(code: str, language: str, language_name: str, findings: list[dic
     raw_changes = data.get("changes", [])
     changes = [str(c) for c in raw_changes] if isinstance(raw_changes, list) else []
 
-    if not corrected:
-        return {"corrected_code": "", "changes": changes, "verified": False,
-                "verify_message": "The model returned no code."}
+    problem = _check(code, corrected, language)
+    repaired = False
+    if problem and corrected:
+        try:
+            second = _repair(corrected, language_name, problem)
+        except LLMError:
+            second = ""
+        if second and not _check(code, second, language):
+            corrected, problem, repaired = second, "", True
 
-    # A long program returned on one line means the model lost the line breaks.
-    if code.count("\n") > 2 and corrected.count("\n") == 0:
+    if problem:
         return {"corrected_code": corrected, "changes": changes, "verified": False,
-                "verify_message": "The model removed the line breaks, so the code cannot be used. Run the review again."}
-
-    check = validate(corrected, language)
-    if not check.is_valid:
-        return {"corrected_code": corrected, "changes": changes, "verified": False,
-                "verify_message": check.error.message}
-
-    forbidden = find_forbidden_calls(corrected, language)
-    if forbidden:
-        return {"corrected_code": corrected, "changes": changes, "verified": False,
-                "verify_message": f"The corrected code still uses unsafe calls: {', '.join(forbidden)}. Run the review again."}
+                "verify_message": problem}
 
     warnings = []
+    if repaired:
+        warnings.append("The first corrected version failed the check and was repaired automatically.")
     if find_empty_handlers(corrected, language):
         warnings.append("The corrected code still has an empty error handler; consider logging or re-raising.")
     return {"corrected_code": corrected, "changes": changes, "verified": True, "verify_message": "",

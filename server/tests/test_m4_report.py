@@ -79,3 +79,21 @@ def test_report_endpoint_returns_a_pdf(client):
 
 def test_report_endpoint_rejects_a_report_without_findings(client):
     assert client.post("/api/report", json={"report": {}}).status_code == 400
+
+
+def test_report_has_ids_cwe_page_numbers_and_fixed_code():
+    report = dict(REPORT)
+    report["findings"] = [dict(REPORT["findings"][0], cwe="CWE-89",
+                               fixed={"start": 12, "lines": ["cursor.execute(q, (name,))"], "changed": [12], "note": ""})] \
+        + REPORT["findings"][1:]
+    text = pdf_text(build_pdf(report, CODE, "login.py"))
+    assert "SEC-01" in text and "SUG-01" in text and "CWE-89" in text
+    assert "Page 1 of" in text and "FIXED CODE" in text and "Disclaimer" in text
+
+
+def test_severity_rules_add_cwe():
+    from app.agents.review import Finding
+    from app.agents.severity import calibrate
+    f = calibrate(Finding(id="X", agent="security", category="SQL Injection", line=1, severity="high",
+                          title="Query built from input", explanation="", suggestion=""))
+    assert f.cwe == "CWE-89"

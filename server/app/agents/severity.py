@@ -41,26 +41,26 @@ OWASP_NAMES = {
 
 # (pattern matched against category + title, severity, OWASP id). The first match wins,
 # so more specific patterns come first.
-SECURITY_RULES: list[tuple[str, str, str]] = [
-    (r"sql injection|sqli|sql query built|unparameteri[sz]ed", "critical", "A05"),
-    (r"command injection|os command|shell=true|os\.system|runtime\.exec|processbuilder", "critical", "A05"),
-    (r"code injection|\beval\b|\bexec\b|arbitrary code", "critical", "A05"),
-    (r"deserializ|pickle|objectinputstream|yaml\.load", "critical", "A08"),
-    (r"xxe|xml external entit", "high", "A05"),
-    (r"cross.site scripting|\bxss\b", "high", "A05"),
-    (r"path traversal|directory traversal", "high", "A01"),
-    (r"ssrf|server.side request forgery", "high", "A01"),
-    (r"hard.?coded|embedded (secret|password|key|credential)|secret in (source|code)", "high", "A04"),
-    (r"broken access control|missing authori[sz]ation|idor|insecure direct object|privilege", "high", "A01"),
-    (r"plain.?text password|weak (password )?hash|md5|sha-?1|password storage", "high", "A04"),
-    (r"insecure authentication|broken authentication|weak authentication|authentication bypass", "high", "A07"),
-    (r"csrf|cross.site request forgery", "medium", "A01"),
-    (r"insecure random|predictable (token|random)|java\.util\.random|random\.random", "medium", "A04"),
-    (r"weak (cipher|encryption|crypto)|\becb\b|\bdes\b", "medium", "A04"),
-    (r"debug mode|stack trace|information (disclosure|exposure)|verbose error", "medium", "A02"),
-    (r"sensitive data in log|logging (of )?(password|secret)|log injection", "medium", "A09"),
-    (r"input validation|unvalidated input", "medium", "A05"),
-    (r"cookie|session fixation|session", "medium", "A07"),
+SECURITY_RULES: list[tuple[str, str, str, str]] = [
+    (r"sql injection|sqli|sql query built|unparameteri[sz]ed", "critical", "A05", "CWE-89"),
+    (r"command injection|os command|shell=true|os\.system|runtime\.exec|processbuilder", "critical", "A05", "CWE-78"),
+    (r"code injection|\beval\b|\bexec\b|arbitrary code", "critical", "A05", "CWE-95"),
+    (r"deserializ|pickle|objectinputstream|yaml\.load", "critical", "A08", "CWE-502"),
+    (r"xxe|xml external entit", "high", "A05", "CWE-611"),
+    (r"cross.site scripting|\bxss\b", "high", "A05", "CWE-79"),
+    (r"path traversal|directory traversal", "high", "A01", "CWE-22"),
+    (r"ssrf|server.side request forgery", "high", "A01", "CWE-918"),
+    (r"hard.?coded|embedded (secret|password|key|credential)|secret in (source|code)", "high", "A04", "CWE-798"),
+    (r"broken access control|missing authori[sz]ation|idor|insecure direct object|privilege", "high", "A01", "CWE-862"),
+    (r"plain.?text password|weak (password )?hash|md5|sha-?1|password storage", "high", "A04", "CWE-916"),
+    (r"insecure authentication|broken authentication|weak authentication|authentication bypass", "high", "A07", "CWE-287"),
+    (r"csrf|cross.site request forgery", "medium", "A01", "CWE-352"),
+    (r"insecure random|predictable (token|random)|java\.util\.random|random\.random", "medium", "A04", "CWE-330"),
+    (r"weak (cipher|encryption|crypto)|\becb\b|\bdes\b", "medium", "A04", "CWE-327"),
+    (r"debug mode|stack trace|information (disclosure|exposure)|verbose error", "medium", "A02", "CWE-209"),
+    (r"sensitive data in log|logging (of )?(password|secret)|log injection", "medium", "A09", "CWE-532"),
+    (r"input validation|unvalidated input", "medium", "A05", "CWE-20"),
+    (r"cookie|session fixation|session", "medium", "A07", "CWE-384"),
 ]
 
 # Quality findings: the most severe level each category can have.
@@ -81,12 +81,12 @@ def _text(f: Finding) -> str:
     return f"{f.category} {f.title}".lower()
 
 
-def security_rule(f: Finding) -> tuple[str, str] | None:
-    """The (severity, OWASP id) for a finding that matches a known vulnerability type."""
+def security_rule(f: Finding) -> tuple[str, str, str] | None:
+    """The (severity, OWASP id, CWE id) for a finding that matches a known vulnerability type."""
     text = _text(f)
-    for pattern, severity, owasp in SECURITY_RULES:
+    for pattern, severity, owasp, cwe in SECURITY_RULES:
         if re.search(pattern, text):
-            return severity, owasp
+            return severity, owasp, cwe
     return None
 
 
@@ -105,8 +105,8 @@ def calibrate(f: Finding) -> Finding:
     if f.agent == "security":
         rule = security_rule(f)
         if rule:
-            severity, owasp_id = rule
-            return replace(f, severity=severity, owasp=OWASP_NAMES[owasp_id])
+            severity, owasp_id, cwe = rule
+            return replace(f, severity=severity, owasp=OWASP_NAMES[owasp_id], cwe=cwe)
         return replace(f, owasp=normalise_owasp(f.owasp))
     if f.agent == "quality":
         cap = QUALITY_MAX.get(f.category.lower(), "high")
@@ -132,5 +132,28 @@ def deduplicate(findings: list[Finding]) -> list[Finding]:
     return kept
 
 
+# Error-handling findings that are poor practice rather than a crash risk.
+POOR_PRACTICE = (
+    r"swallow|bare except|empty (catch|except)|except.*pass|broad|generic exception|catch(es|ing)? exception"
+    r"|printstacktrace|ignored|silent|not closed|never closed|leak|close|context manager|try-with-resources"
+)
+
+
+def filter_runtime_risks(findings: list[Finding]) -> list[Finding]:
+    """Keep only runtime risks that make the code crash or give wrong results in normal use.
+
+    Error-handling findings rated medium or low are not shown as runtime risks:
+    poor practices (swallowed exceptions, broad catches, resources not closed) become suggestions
+    (category Code Smell), and "what if" cases (a missing program, unusual input) are dropped.
+    """
+    kept: list[Finding] = []
+    for f in findings:
+        if f.agent != "quality" or f.category.lower() != "error handling" or f.severity in ("critical", "high"):
+            kept.append(f)
+        elif re.search(POOR_PRACTICE, f"{f.title} {f.explanation}".lower()):
+            kept.append(replace(f, category="Code Smell"))
+    return kept
+
+
 def calibrate_findings(findings: list[Finding]) -> list[Finding]:
-    return deduplicate([calibrate(f) for f in findings])
+    return deduplicate(filter_runtime_risks([calibrate(f) for f in findings]))

@@ -99,3 +99,21 @@ def test_empty_error_handlers_are_detected():
     assert find_empty_handlers("try:\n    f()\nexcept Exception:\n    pass\n", "python")
     assert not find_empty_handlers("try:\n    f()\nexcept ValueError as e:\n    log(e)\n", "python")
     assert find_empty_handlers("try { f(); } catch (Exception e) { }", "java")
+
+
+def test_minor_runtime_risks_are_moved_or_dropped():
+    from app.agents.severity import filter_runtime_risks
+    findings = [
+        make("quality", "Error Handling", "Missing OSError handling in ping_host", "medium", line=99),
+        make("quality", "Error Handling", "Bare except swallows errors", "medium", line=15),
+        make("quality", "Error Handling", "Database connection is never closed", "low", line=20),
+        make("quality", "Error Handling", "Division by zero on an empty list", "high", line=9),
+        make("security", "SQL Injection", "Query built from input", "critical", line=22),
+    ]
+    kept = filter_runtime_risks(findings)
+    titles = {f.title: f.category for f in kept}
+    assert "Missing OSError handling in ping_host" not in titles          # "what if" case dropped
+    assert titles["Bare except swallows errors"] == "Code Smell"          # now a suggestion
+    assert titles["Database connection is never closed"] == "Code Smell"
+    assert titles["Division by zero on an empty list"] == "Error Handling"  # real crash risk stays
+    assert titles["Query built from input"] == "SQL Injection"

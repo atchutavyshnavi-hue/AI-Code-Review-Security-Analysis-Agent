@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -20,8 +23,31 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
+# Groq's free tier allows few tokens per minute. Calls to Groq go one at a time, and when Groq
+# says "Please try again in 8.4s", the call waits that long and retries (Milestone 4).
+GROQ_RETRIES = 3          # retries after a rate-limit answer
+GROQ_MAX_WAIT = 30.0      # longest single wait in seconds; longer waits (daily limits) fail at once
+_groq_lock = threading.Lock()
+_sleep = time.sleep       # replaced in tests
+
+
 class LLMError(RuntimeError):
     pass
+
+
+def retry_after_seconds(response) -> float | None:
+    """How long Groq asks us to wait, from the retry-after header or 'try again in 1m2.5s'."""
+    header = response.headers.get("retry-after")
+    if header:
+        try:
+            return float(header)
+        except ValueError:
+            pass
+    m = re.search(r"try again in\s+(?:(\d+)m(?!s))?\s*(?:([\d.]+)s)?\s*(?:([\d.]+)ms)?", response.text)
+    if not m or not any(m.groups()):
+        return None
+    minutes, seconds, millis = m.groups()
+    return int(minutes or 0) * 60 + float(seconds or 0) + float(millis or 0) / 1000
 
 
 def has_api_key() -> bool:
@@ -67,12 +93,20 @@ def _call_groq(prompt: str, timeout: float) -> dict:
         "temperature": 0.1,
         "response_format": {"type": "json_object"},
     }
-    try:
-        response = httpx.post(
-            GROQ_URL, headers={"Authorization": f"Bearer {api_key}"}, json=body, timeout=timeout
-        )
-    except httpx.HTTPError as exc:
-        raise LLMError(f"Groq could not be reached: {exc}") from exc
+    with _groq_lock:  # one Groq call at a time, so parallel agents do not use up the minute's tokens together
+        for attempt in range(GROQ_RETRIES + 1):
+            try:
+                response = httpx.post(
+                    GROQ_URL, headers={"Authorization": f"Bearer {api_key}"}, json=body, timeout=timeout
+                )
+            except httpx.HTTPError as exc:
+                raise LLMError(f"Groq could not be reached: {exc}") from exc
+            if response.status_code != 429 or attempt == GROQ_RETRIES:
+                break
+            wait = retry_after_seconds(response)
+            if wait is None or wait > GROQ_MAX_WAIT:
+                break  # no wait given, or a daily limit: waiting would not help
+            _sleep(wait + 0.5)
     if response.status_code != 200:
         raise LLMError(f"Groq returned {response.status_code}: {response.text[:300]}")
     text = response.json()["choices"][0]["message"]["content"]

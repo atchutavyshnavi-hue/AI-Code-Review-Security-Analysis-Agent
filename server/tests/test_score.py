@@ -4,23 +4,37 @@ from app.agents import orchestrator, quality_agent, remediation_agent, security_
 from app.agents.review import Finding
 
 
-def make(severity):
-    return Finding(id="X", agent="q", category="c", line=1, severity=severity,
+def make(severity, agent="security", category="c"):
+    return Finding(id="X", agent=agent, category=category, line=1, severity=severity,
                    title="t", explanation="", suggestion="")
 
 
-def test_score_starts_at_100_and_subtracts_by_severity():
+def test_suggestions_do_not_lower_the_score():
+    suggestions = [make("low", agent="quality", category="Naming")] * 5
+    assert orchestrator.score_findings(suggestions) == 100
+    runtime = make("high", agent="quality", category="Error Handling")
+    assert orchestrator.score_findings(suggestions + [runtime]) == 90
+
+
+def test_score_starts_at_100_and_falls_by_severity():
     assert orchestrator.score_findings([]) == 100
-    assert orchestrator.score_findings([make("critical"), make("medium")]) == 70
-    assert orchestrator.score_findings([make("critical")] * 10) == 0  # never below 0
+    assert orchestrator.score_findings([make("high")]) == 90
+    assert orchestrator.score_findings([make("critical"), make("medium")]) == 74
+
+
+def test_score_tells_bad_code_apart_from_very_bad_code():
+    # 3 critical, 3 high, 5 medium: the old formula gave 0
+    many = [make("critical")] * 3 + [make("high")] * 3 + [make("medium")] * 5
+    assert orchestrator.score_findings(many) == 27
+    assert 0 < orchestrator.score_findings([make("critical")] * 10) < orchestrator.score_findings(many)
 
 
 def test_score_is_reported_when_both_agents_finish(monkeypatch):
     monkeypatch.setattr(quality_agent, "generate_json",
-                        lambda p: {"findings": [{"severity": "medium", "title": "t"}]})
+                        lambda p: {"findings": [{"severity": "high", "title": "Crash on empty input", "category": "Error Handling"}]})
     monkeypatch.setattr(security_agent, "generate_json", lambda p: {"findings": []})
     report = orchestrator.run_review("x = 1\n", "python", with_fix=False)
-    assert report["score"] == 95
+    assert report["score"] == 90
 
 
 def test_score_is_none_when_an_analysis_agent_fails(monkeypatch):
@@ -36,7 +50,7 @@ def test_score_is_none_when_an_analysis_agent_fails(monkeypatch):
 
 
 def test_with_fix_false_skips_remediation(monkeypatch):
-    monkeypatch.setattr(quality_agent, "generate_json", lambda p: {"findings": [{"severity": "high", "title": "t"}]})
+    monkeypatch.setattr(quality_agent, "generate_json", lambda p: {"findings": [{"severity": "high", "title": "Crash on empty list", "category": "Error Handling"}]})
     monkeypatch.setattr(security_agent, "generate_json", lambda p: {"findings": []})
 
     def must_not_run(prompt):

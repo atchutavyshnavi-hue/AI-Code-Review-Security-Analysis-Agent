@@ -3,7 +3,7 @@ const API = "http://127.0.0.1:8000";
 const FINDING_SECTIONS = [
   { key: "errors", title: "Errors", hint: "The code will not run until these are fixed." },
   { key: "security", title: "Security", hint: "Vulnerabilities found by the Security agent (OWASP)." },
-  { key: "runtime", title: "Runtime risks", hint: "The code runs but can fail on some inputs." },
+  { key: "runtime", title: "Runtime risks", hint: "The code will crash or give wrong results in normal use." },
   { key: "suggestions", title: "Suggestions", hint: "Style, naming and design. These do not stop the code." },
 ];
 
@@ -193,11 +193,11 @@ function addStatus(text, kind = "info") {
   return addBlock(node("p", `msg ${kind}`, text));
 }
 
-function buildSnippet(code, errorLine) {
+function buildSnippet(code, errorLine, context = 3) {
   const lines = code.split("\n");
   const center = errorLine || 1;
   const pre = node("pre", "snippet");
-  for (let n = Math.max(1, center - 3); n <= Math.min(lines.length, center + 3); n++) {
+  for (let n = Math.max(1, center - context); n <= Math.min(lines.length, center + context); n++) {
     const marker = n === center ? ">>" : "  ";
     pre.append(node("div", n === center ? "error-line" : "", `${marker} ${String(n).padStart(4)} | ${lines[n - 1]}`));
   }
@@ -229,31 +229,89 @@ function countsRow(c) {
   return row;
 }
 
-function findingCard(f) {
-  const card = node("article", `finding ${f.severity}`);
-  const meta = [f.category, f.owasp, f.line ? `line ${f.line}` : null].filter(Boolean).join(" · ");
-  const head = node("div", "finding-head");
-  head.append(node("span", `badge ${f.severity}`, f.severity.toUpperCase()), node("span", "finding-meta", meta));
-  card.append(
-    head,
-    node("h5", "finding-title", f.title),
-    node("p", "", f.explanation),
-    node("p", "finding-fix", `Fix: ${f.suggestion}`)
+// The matching lines of the corrected code, with the changed lines highlighted.
+function buildFixedSnippet(fixed) {
+  const pre = node("pre", "snippet fixed");
+  const changed = new Set(fixed.changed || []);
+  fixed.lines.forEach((text, i) => {
+    const n = fixed.start + i;
+    const isChanged = changed.has(n);
+    pre.append(node("div", isChanged ? "fixed-line" : "", `${isChanged ? "+ " : "  "} ${String(n).padStart(4)} | ${text}`));
+  });
+  return pre;
+}
+
+// Changes from the corrected code that mention this finding's line ("Line 12: ...").
+function changesForLine(changes, line) {
+  if (!line) return [];
+  return (changes || []).filter((c) => {
+    const m = /^lines?\s+(\d+)(?:\s*[-–,]\s*(\d+))?/i.exec(c.trim());
+    if (!m) return false;
+    const from = Number(m[1]);
+    const to = m[2] ? Number(m[2]) : from;
+    return line >= from && line <= to;
+  });
+}
+
+// A compact row (severity, title, line) that opens to show the explanation,
+// the error lines from the submitted code, the fix and the matching change.
+function findingCard(f, code, changes) {
+  const card = node("details", `finding ${f.severity}`);
+  const summary = node("summary", "finding-summary");
+  summary.append(
+    node("span", `badge ${f.severity}`, f.severity.toUpperCase()),
+    node("span", "finding-title", f.title),
+    node("span", "finding-line", f.line ? `line ${f.line}` : "")
   );
+
+  const body = node("div", "finding-body");
+  const meta = [f.category, f.owasp, f.cwe].filter(Boolean).join(" · ");
+  if (meta) body.append(node("p", "finding-meta", meta));
+  if (f.explanation) body.append(node("p", "", f.explanation));
+  if (code && f.line) {
+    body.append(node("div", "finding-label", "Error lines"), buildSnippet(code, f.line, 2));
+  }
+  if (f.fixed && f.fixed.lines && f.fixed.lines.length) {
+    body.append(node("div", "finding-label", "Fixed code"), buildFixedSnippet(f.fixed));
+    if (f.fixed.note) body.append(node("p", "muted small-note", f.fixed.note));
+  }
+  body.append(node("div", "finding-label", "Fix"), node("p", "finding-fix", f.suggestion || "No fix suggested."));
+  const related = changesForLine(changes, f.line);
+  if (related.length) {
+    const list = node("ul", "finding-changes");
+    for (const c of related) list.append(node("li", "", c));
+    body.append(node("div", "finding-label", "Changed in the corrected code"), list);
+  }
+  card.append(summary, body);
   return card;
 }
 
-function findingSection(section, items) {
+function findingSection(section, items, code, changes) {
   const wrap = node("div", "finding-section");
   wrap.append(node("h4", "", `${section.title} (${items.length})`), node("p", "muted", section.hint));
-  for (const f of items) wrap.append(findingCard(f));
+  for (const f of items) wrap.append(findingCard(f, code, changes));
   return wrap;
 }
 
+// Opens or closes every finding in the review.
+function expandToggle() {
+  const button = node("button", "ghost expand-all", "Expand all");
+  button.type = "button";
+  button.addEventListener("click", () => {
+    const open = button.textContent === "Expand all";
+    button.closest(".block").querySelectorAll("details.finding").forEach((d) => (d.open = open));
+    button.textContent = open ? "Collapse all" : "Expand all";
+  });
+  return button;
+}
+
 // beforeText is set only for the corrected-code review.
-function renderReview(data, beforeText) {
+function renderReview(data, beforeText, code = "") {
   const isCorrected = beforeText !== null;
-  const parts = [node("h3", "", isCorrected ? "Corrected code review" : "AI review")];
+  const heading = node("div", "review-heading");
+  heading.append(node("h3", "", isCorrected ? "Corrected code review" : "AI review"));
+  if (data.findings.length) heading.append(expandToggle());
+  const parts = [heading];
 
   const scoreRow = node("div", "score-row");
   const box = node("div", "score-box");
@@ -277,7 +335,7 @@ function renderReview(data, beforeText) {
   for (const section of FINDING_SECTIONS) {
     if (isCorrected && HIDDEN_IN_CORRECTED.includes(section.key)) continue;
     const items = visible.filter((f) => sectionOf(f) === section.key);
-    if (items.length) parts.push(findingSection(section, items));
+    if (items.length) parts.push(findingSection(section, items, code, data.fix && data.fix.changes));
   }
 
   for (const [step, message] of Object.entries(data.errors || {})) {
@@ -294,7 +352,7 @@ async function reviewCode(code, language, withFix = true, beforeText = null) {
     addStatus(data.detail || "The AI review failed.", "error");
     return;
   }
-  renderReview(data, beforeText);
+  renderReview(data, beforeText, code);
   if (data.fix) showFix(data.fix, data.language, scoreLabel(data));
   if (beforeText === null) {
     lastReport = data;

@@ -16,7 +16,12 @@ Check for:
   arguments (Python), missing abstractions, God classes.
 - Complexity: deep nesting (more than 3 levels), complex conditions, high cyclomatic complexity.
 - Error handling: bare or overly broad except/catch, swallowed exceptions (pass or empty catch),
-  resources not closed (files, connections, streams), missing checks for None/null.
+  resources not closed (files, connections, streams), missing checks for None/null that WILL
+  fail in normal use. Do not report "what if" cases that only fail in unusual situations
+  (a missing program or file, the network being down, odd user input at runtime): report error
+  handling only when the code will crash or give wrong results when used as intended.
+  A bare "raise" inside an except block already keeps the original error and traceback;
+  do not report it.
 - Naming: unclear or misleading names, inconsistent style ({style}).
 
 {rubric}

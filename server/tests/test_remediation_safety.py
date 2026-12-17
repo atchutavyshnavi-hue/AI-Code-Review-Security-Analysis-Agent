@@ -32,3 +32,29 @@ def test_safe_fix_is_verified(monkeypatch):
                         lambda p: {"corrected_code": "import ast\nx = ast.literal_eval(s)\ny = 2\n", "changes": []})
     fix = remediation_agent.suggest_fix("x = 1\ny = 2\nz = 3\n", "python", "Python", FINDINGS)
     assert fix["verified"] is True
+
+
+def test_broken_fix_is_repaired_once(monkeypatch):
+    answers = [
+        {"corrected_code": "try:\n    f()\nexcept ValueError as e:\n    raise from e\n", "changes": ["Line 4: re-raise"]},
+        {"corrected_code": "try:\n    f()\nexcept ValueError:\n    raise\n"},
+    ]
+    prompts = []
+
+    def fake(prompt):
+        prompts.append(prompt)
+        return answers.pop(0)
+
+    monkeypatch.setattr(remediation_agent, "generate_json", fake)
+    fix = remediation_agent.suggest_fix("f()\n", "python", "Python", FINDINGS)
+    assert fix["verified"] is True
+    assert fix["corrected_code"].endswith("raise")
+    assert "line 4" in prompts[1]
+    assert any("repaired" in w for w in fix["warnings"])
+
+
+def test_fix_that_cannot_be_repaired_shows_the_line(monkeypatch):
+    broken = {"corrected_code": "x = 1\nraise from e\n", "changes": []}
+    monkeypatch.setattr(remediation_agent, "generate_json", lambda p: broken)
+    fix = remediation_agent.suggest_fix("x = 1\n", "python", "Python", FINDINGS)
+    assert fix["verified"] is False and "(line 2)" in fix["verify_message"]

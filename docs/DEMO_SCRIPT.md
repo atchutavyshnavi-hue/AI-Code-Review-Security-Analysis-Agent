@@ -35,7 +35,7 @@ About 10 minutes. The demo analyses three code samples of increasing complexity,
    - The **hardcoded database password**: high, A04.
    - **Quality:** the empty `catch`, and connections that are never closed.
 3. Open the **PR summary** tab: the health label, the overview, and the prioritized fix list (security first).
-4. Click **Download PDF report** and open it. Walk through the six sections: assessment, summary, severity chart, roadmap phases, detailed findings and corrected code.
+4. Click **Download PDF report** and open it. Walk through the cover page, then sections 2 to 5 (overall quality assessment, findings summary, severity breakdown, remediation roadmap), then one detailed finding with its vulnerable and fixed code.
 
 ## 4. Sample 3: complex Python (2 minutes)
 
@@ -62,7 +62,7 @@ Show the evaluation summary table:
 - **Assistant:** answers that mention the expected fix, and retrieval hits.
 - **Retrieval:** hit@5 rose from 86% to 100% on the main set, and from 71% to 100% on held-out questions.
 - **Report completeness.**
-- **Tests:** "112 automated tests pass".
+- **Tests:** "129 automated tests pass".
 
 ## 7. Close (30 seconds)
 

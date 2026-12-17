@@ -309,7 +309,6 @@ input:focus {
 .finding-section h4 { margin: 8px 0 0; font-size: 15px; }
 
 .finding {
-  padding: 12px 14px;
   border: 1px solid var(--line);
   border-left: 4px solid var(--line);
   border-radius: 10px;
@@ -320,13 +319,59 @@ input:focus {
 .finding.medium { border-left-color: var(--medium); }
 .finding.low { border-left-color: var(--low); }
 
-.finding-head {
+/* Compact row; click to open */
+.finding-summary {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-bottom: 4px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 10px;
 }
+.finding-summary::-webkit-details-marker { display: none; }
+.finding-summary:hover { background: #f8f8fc; }
+.finding-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.finding-summary::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 3px 4px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+.finding[open] > .finding-summary::after { transform: rotate(45deg); margin-bottom: 6px; }
+.finding[open] > .finding-summary { border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; }
+
+.finding-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.finding[open] .finding-title { white-space: normal; }
+.finding-line { flex: none; font-size: 13px; color: var(--muted); }
+
+.finding-body { padding: 8px 14px 14px; }
+.finding-body .snippet { margin: 4px 0 8px; }
+.finding-label {
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.finding-changes { margin: 4px 0 0; padding-left: 18px; font-size: 14px; color: #1e5b2e; }
+
+.review-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.expand-all { padding: 4px 12px; font-size: 13px; }
 
 .badge {
   padding: 2px 8px;
@@ -342,8 +387,7 @@ input:focus {
 .badge.medium { background: var(--medium); }
 .badge.low { background: var(--low); }
 
-.finding-meta { font-size: 13px; color: var(--muted); }
-.finding-title { margin: 4px 0; font-size: 15px; }
+.finding-meta { margin: 2px 0 6px; font-size: 13px; color: var(--muted); }
 .finding p { margin: 4px 0; font-size: 14px; }
 .finding-fix { color: #1e5b2e; }
 
@@ -366,8 +410,10 @@ input:focus {
   font-size: 13px;
   overflow: auto;
 }
-.snippet div { white-space: pre; }
+.snippet div { white-space: pre; width: max-content; min-width: 100%; }
 .snippet .error-line { display: block; background: rgba(220, 38, 38, 0.35); }
+.snippet .fixed-line { display: block; background: rgba(34, 197, 94, 0.28); }
+.small-note { margin: 2px 0 0; font-size: 13px; }
 
 /* ---------- ask ---------- */
 

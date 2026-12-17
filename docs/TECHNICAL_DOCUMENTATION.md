@@ -41,7 +41,7 @@ All LLM calls go through one module (`app/agents/llm.py`). Gemini is tried first
    - Compile check (pyflakes or javac, no LLM)
 5. **Calibration.** Findings are calibrated (section 5) and duplicates removed, then sorted by severity and line.
 6. **Remediation.** If there are findings, the Remediation Agent rewrites the code and the result is verified.
-7. **Scoring.** Score = 100 − (25 per critical, 10 per high, 5 per medium, 2 per low), minimum 0. It is left empty if an analysis agent failed.
+7. **Scoring.** Score = 100 × e^(−penalty/100), where the penalty is 25 per critical, 10 per high, 5 per medium and 2 per low error, security issue or runtime risk. Suggestions (style, naming, design) are not counted, so code with only suggestions scores 100. One high finding gives 90; 3 critical, 3 high and 5 medium give 27. The score falls more slowly as findings pile up, so it never collapses to 0 and very bad code is still told apart from bad code. It is left empty if an analysis agent failed. If the corrected code fails verification, the Remediation Agent gets the exact error and line and one more attempt to repair it.
 8. **Results.** The portal shows the findings in four sections, the corrected code, the PR summary, the PDF report and the assistant.
 
 If one agent fails, the others' findings are still returned and the failure is listed under `errors`.
@@ -88,6 +88,7 @@ The model does not always give the same severity to the same problem, so `agents
   Other security findings keep the model's severity, and their OWASP label is normalised to the 2025 form (for example `A5` becomes `A05:2025 Injection`).
 - **Quality findings.** Each category has a maximum severity: Naming is at most low; Code Smell, Complexity and Design are at most medium; Error Handling is at most high.
 - **Duplicates.** A quality finding on the same line as a security finding, describing the same problem, is removed. Exact repeats are removed too.
+- **Runtime risks.** Only error-handling findings rated high or critical (the code will crash or give wrong results in normal use) are shown as runtime risks. Medium and low ones that are poor practice (swallowed exceptions, broad catches, resources not closed) become suggestions; "what if" cases that only fail in unusual situations (a missing program, odd input at runtime) are removed.
 
 **Portal sections:** Errors (syntax and compile), Security, Runtime risks (quality findings in Error Handling) and Suggestions (other quality findings). Severity counts and the PR summary sentence leave out suggestions.
 
@@ -117,17 +118,23 @@ Empty error handlers (`except ...: pass`, `catch (...) {}`) do not block verific
 
 **PR summary** (`/api/summary`, no LLM): a health label (Good ≥ 90, Needs attention ≥ 70, Poor ≥ 40, otherwise Critical; "Not ready" if the code has errors or does not parse), an overview sentence, severity and section counts, the top 10 fixes, and whether a verified fix exists.
 
-**PDF report** (`/api/report`, `app/report/`, no LLM):
+**PDF report** (`/api/report`, `app/report/`, no LLM) follows the structure of an industry security assessment report. The four parts Milestone 4.1 requires are sections 2 to 5.
 
 | Section | Content |
 | --- | --- |
-| 1. Overall code quality assessment | Health, score, verdict (for example "Not ready to merge: fix 2 critical security issues first"), and ratings for correctness, security, reliability and maintainability |
-| 2. Findings summary | Overview sentence and counts per section |
-| 3. Severity breakdown | Severity × section table and a bar chart |
-| 4. Remediation roadmap | Phase 1 fix immediately (errors, critical security); Phase 2 before release (other security, high runtime risks); Phase 3 reliability; Phase 4 clean up (suggestions) |
-| 5. Detailed findings | Every finding with severity, category, OWASP, line, explanation and fix |
-| 6. Corrected code | Verification result, warnings, changes and the corrected code |
-| Appendix | The reviewed code with line numbers |
+| Cover page | Target file, language, lines, report ID, date, tool version, classification, overall health, score and verdict, contents |
+| 1. Executive Summary | Plain-language summary, key figures (score, health, counts per type), the three key risks, recommendation |
+| 2. Overall Code Quality Assessment | Health, score and verdict; ratings for correctness, security, reliability and maintainability; scoring method |
+| 3. Findings Summary | Overview sentence, counts per type, findings register (ID such as SEC-01, severity, title, type, OWASP / CWE, line) |
+| 4. Severity Breakdown | Severity × type table with totals, bar chart, severity definitions with target timeframes |
+| 5. Remediation Roadmap | Phase 1 fix immediately (before merge), Phase 2 before release, Phase 3 next sprint, Phase 4 planned maintenance, each finding with its action |
+| 6. Detailed Findings | Per finding: ID, severity, type, category, OWASP, CWE, location, description, recommendation, vulnerable code and fixed code |
+| 7. Corrected Code | Verification result, warnings, changes and the full corrected code |
+| Appendix A: Scope and Methodology | Target, review type, standards, analysis steps, limitations |
+| Appendix B: Reviewed Code | The submitted code with line numbers |
+| Disclaimer | Limits of automated review |
+
+Every page after the cover has a header with the report title and report ID, and a footer with the classification and "Page X of Y".
 
 Text is converted to characters the built-in PDF fonts can draw, and code listings stop after 400 lines.
 
@@ -149,7 +156,7 @@ A finding has: `id`, `agent` (syntax, compile, quality, security), `category`, `
 
 ## 10. Testing and evaluation
 
-**Unit and integration tests** (`python -m pytest -q`, 112 tests, no API key needed; the LLM is replaced by fixed answers):
+**Unit and integration tests** (`python -m pytest -q`, 129 tests, no API key needed; the LLM is replaced by fixed answers):
 
 | Area | Files |
 | --- | --- |
