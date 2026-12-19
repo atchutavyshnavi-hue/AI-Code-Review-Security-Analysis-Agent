@@ -62,6 +62,8 @@ def test_still_detected_and_answer_scores():
 
 def fake_llm(prompt):
     """Answers like a model would, based on which agent is asking."""
+    if "secure-coding mentor" in prompt:
+        return {"answer": "Replace eval with ast.literal_eval or a small parser.", "off_topic": False}
     if "code quality" in prompt:
         return {"findings": [{"category": "Error Handling", "line": 15, "severity": "medium",
                               "title": "Bare except swallows errors", "explanation": "", "suggestion": "Catch ValueError."}]}

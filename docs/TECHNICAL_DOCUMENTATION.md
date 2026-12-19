@@ -64,7 +64,7 @@ If one agent fails, the others' findings are still returned and the failure is l
 - **Grounding.** The Security prompt includes OWASP passages for the risky patterns found in the code (`rag/context.py`), and asks for the input-to-dangerous-call path in each explanation.
 - **Specific suggestions.** Every agent must name the function, variable or call to change, report each problem once at the line where it starts, and not invent issues. The Code Analysis Agent reports at most 10 findings.
 - **Remediation rules.** Parameterized queries, no `eval`/`exec`/`pickle`, no `shell=True`, secrets from environment variables, bcrypt/argon2/PBKDF2 for passwords, `secrets`/`SecureRandom` for tokens, no empty error handlers, resources closed with `with` or try-with-resources, and each change listed with its line number.
-- **Assistant.** At most 3 sentences or 4 bullet points. Security advice must follow the OWASP passages; if the code does not show enough to answer, it says so instead of guessing.
+- **Assistant.** Answers in simple Markdown: one or two sentences that answer directly, then, only when useful, "Why it matters" (1-3 bullets), "How to fix" (numbered steps) and "Example" (a code block of at most 12 lines), under about 150 words without code. The portal renders this safely (no HTML from the model) with a Copy button on code. Security advice must follow the OWASP passages; if the code does not show enough to answer, it says so instead of guessing. It answers only questions about programming, code quality, security, the submitted code or the review; for anything else (general knowledge, personal advice and so on) the model returns `off_topic: true` and the portal shows a fixed message asking for a question about the code.
 
 ## 5. Severity scoring and consistency
 
@@ -126,7 +126,7 @@ Empty error handlers (`except ...: pass`, `catch (...) {}`) do not block verific
 | 1. Executive Summary | Plain-language summary, key figures (score, health, counts per type), the three key risks, recommendation |
 | 2. Overall Code Quality Assessment | Health, score and verdict; ratings for correctness, security, reliability and maintainability; scoring method |
 | 3. Findings Summary | Overview sentence, counts per type, findings register (ID such as SEC-01, severity, title, type, OWASP / CWE, line) |
-| 4. Severity Breakdown | Severity × type table with totals, bar chart, severity definitions with target timeframes |
+| 4. Severity Breakdown | Severity × type table with totals, stacked bar chart by type, severity definitions with target timeframes |
 | 5. Remediation Roadmap | Phase 1 fix immediately (before merge), Phase 2 before release, Phase 3 next sprint, Phase 4 planned maintenance, each finding with its action |
 | 6. Detailed Findings | Per finding: ID, severity, type, category, OWASP, CWE, location, description, recommendation, vulnerable code and fixed code |
 | 7. Corrected Code | Verification result, warnings, changes and the full corrected code |
@@ -137,6 +137,18 @@ Empty error handlers (`except ...: pass`, `catch (...) {}`) do not block verific
 Every page after the cover has a header with the report title and report ID, and a footer with the classification and "Page X of Y".
 
 Text is converted to characters the built-in PDF fonts can draw, and code listings stop after 400 lines.
+
+The PDF also carries vector charts (`app/report/charts.py`, drawn with reportlab, same colours as the portal, every value printed as text): the review score against the health bands (section 2), findings by type and security findings by OWASP category (section 3), severity by type (section 4) and fixes per phase (section 5). Charts with nothing to show are left out of a clean report.
+
+## 8a. Dashboard
+
+The portal draws its charts in the page itself (HTML bars and an SVG donut, `client/charts.js`), with no chart library, so it works offline. Every mark has a hover tooltip, and every value is also printed as text. Colours come from a colour-blind-safe categorical palette; severity uses the same colours as the finding badges.
+
+| Tab | Charts | Data |
+| --- | --- | --- |
+| Findings | Score card with health, findings by type (donut), severity bars | The review report |
+| PR summary | Security findings by OWASP category, fixes by remediation phase | `/api/summary` |
+| Evaluation | Fix verification, vulnerabilities gone, report completeness, false alarms; agent precision/recall/F1; severity and OWASP agreement; score before and after; issues found per sample | `/api/evaluation/latest` (the tab's Run evaluation button starts a run and shows progress; `python -m evaluation.run` does the same from the terminal) |
 
 ## 9. API
 
@@ -149,6 +161,9 @@ Text is converted to characters the built-in PDF fonts can draw, and code listin
 | POST | `/api/summary` | `{report}` | PR summary |
 | POST | `/api/report` | `{report, code, filename}` | `application/pdf` |
 | POST | `/api/assistant` | `{question, report, code, k}` | `{answer, mode, note}` |
+| GET | `/api/evaluation/latest` | | Summary and per-sample results of the newest evaluation run |
+| POST | `/api/evaluation/run` | `{delay}` | Starts the evaluation in a background thread (one run at a time; 409 if one is running) |
+| GET | `/api/evaluation/status` | | `{running, done, total, current, error, file}` |
 | POST | `/api/knowledge/search` | `{query, k, category}` | Retrieved chunks |
 | GET | `/api/knowledge/stats`, `/api/health` | | Statistics, status |
 
@@ -156,7 +171,7 @@ A finding has: `id`, `agent` (syntax, compile, quality, security), `category`, `
 
 ## 10. Testing and evaluation
 
-**Unit and integration tests** (`python -m pytest -q`, 129 tests, no API key needed; the LLM is replaced by fixed answers):
+**Unit and integration tests** (`python -m pytest -q`, 141 tests, no API key needed; the LLM is replaced by fixed answers):
 
 | Area | Files |
 | --- | --- |
@@ -188,7 +203,7 @@ Each label gives the agent, the issue type, the line (found from a text snippet)
 | Code Analysis Agent accuracy and coverage | Precision, recall and F1 against the quality labels |
 | Security Agent effectiveness and severity | Precision, recall and F1; severity exact and within one level; OWASP category correct; false alarms on the clean sample |
 | Remediation quality | Share of fixes verified; labelled vulnerabilities no longer reported when the corrected code is reviewed again; score before and after |
-| Assistant relevance and grounding | Answer mentions the expected fix; answer under 90 words; retrieval finds an expected OWASP document |
+| Assistant relevance and grounding | Answer mentions the expected fix; answer under 180 words (code excluded); retrieval finds an expected OWASP document |
 | PR summary and report completeness | Every report section and every finding title present in the PDF |
 | RAG retrieval relevance | hit@1, hit@3, hit@5 and MRR on 22 main and 14 held-out questions |
 

@@ -72,7 +72,28 @@ def test_assistant_prompt_includes_the_code_and_asks_for_short_answers(monkeypat
     monkeypatch.setattr(assistant, "generate_json", fake)
     assistant.answer_question("Is this safe?", [], [], code="import os\nos.system(x)", language="python")
     assert "os.system(x)" in seen["prompt"]
-    assert "at most 3 sentences" in seen["prompt"]
+    assert "**How to fix**" in seen["prompt"] and "```python" in seen["prompt"]
+
+
+def test_assistant_declines_questions_that_are_not_about_code(monkeypatch):
+    seen = {}
+
+    def fake(prompt):
+        seen["prompt"] = prompt
+        return {"answer": "Paris", "off_topic": True}
+
+    monkeypatch.setattr(assistant, "generate_json", fake)
+    result = assistant.answer_question("What is the capital of France?", REPORT["findings"], PASSAGES)
+    assert result["mode"] == "off_topic"
+    assert result["answer"] == assistant.OFF_TOPIC_ANSWER
+    assert "Paris" not in result["answer"]
+    assert '"off_topic": true' in seen["prompt"]
+
+
+def test_assistant_answers_when_the_model_marks_it_in_scope(monkeypatch):
+    monkeypatch.setattr(assistant, "generate_json", lambda p: {"answer": "Fix line 22 first.", "off_topic": False})
+    result = assistant.answer_question("What should I fix first?", REPORT["findings"], PASSAGES)
+    assert result == {"answer": "Fix line 22 first.", "mode": "generated", "note": ""}
 
 
 class FakeRetriever:

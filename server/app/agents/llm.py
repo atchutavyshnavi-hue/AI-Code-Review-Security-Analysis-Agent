@@ -28,6 +28,11 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_RETRIES = 3          # retries after a rate-limit answer
 GROQ_MAX_WAIT = 30.0      # longest single wait in seconds; longer waits (daily limits) fail at once
 _groq_lock = threading.Lock()
+GROQ_MAX_TOKENS = int(os.getenv("GROQ_MAX_TOKENS", "6000"))
+PLAIN_JSON_REMINDER = (
+    "\n\nReply with the JSON object only: no text before or after it, no Markdown fence. "
+    "Escape newlines in strings as \\n and double quotes as \\\"."
+)
 _sleep = time.sleep       # replaced in tests
 
 
@@ -55,10 +60,35 @@ def has_api_key() -> bool:
 
 
 def _parse_json(text: str) -> dict:
+    """Parse the model's JSON, also when it is wrapped in a ```json fence or has text around it."""
+    text = (text or "").strip()
     try:
         return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise LLMError(f"Model did not return valid JSON: {text[:200]}") from exc
+    except json.JSONDecodeError:
+        pass
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.S)
+    candidate = fenced.group(1) if fenced else text[text.find("{"): text.rfind("}") + 1]
+    try:
+        data = json.loads(candidate) if candidate else None
+    except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict):
+        raise LLMError(f"Model did not return valid JSON: {text[:200]}")
+    return data
+
+
+def _json_validate_failed(response) -> str | None:
+    """Groq's 400 json_validate_failed: the model's output was not valid JSON (often too long or badly escaped).
+    Returns the failed output (may be empty), or None for any other response."""
+    if response.status_code != 400:
+        return None
+    try:
+        error = response.json().get("error", {})
+    except ValueError:
+        return None
+    if error.get("code") != "json_validate_failed":
+        return None
+    return error.get("failed_generation") or ""
 
 
 def _call_gemini(prompt: str, timeout: float) -> dict:
@@ -91,6 +121,7 @@ def _call_groq(prompt: str, timeout: float) -> dict:
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.1,
+        "max_tokens": GROQ_MAX_TOKENS,  # room for a whole corrected file inside the JSON
         "response_format": {"type": "json_object"},
     }
     with _groq_lock:  # one Groq call at a time, so parallel agents do not use up the minute's tokens together
@@ -101,6 +132,19 @@ def _call_groq(prompt: str, timeout: float) -> dict:
                 )
             except httpx.HTTPError as exc:
                 raise LLMError(f"Groq could not be reached: {exc}") from exc
+            failed = _json_validate_failed(response)
+            if failed is not None:
+                # Groq's JSON mode rejected the output. Use what it produced if it parses after cleaning,
+                # otherwise ask once more without JSON mode and parse the plain answer ourselves.
+                try:
+                    return _parse_json(failed)
+                except LLMError:
+                    pass
+                if "response_format" in body:
+                    body = {k: v for k, v in body.items() if k != "response_format"}
+                    body["messages"] = [{"role": "user", "content": prompt + PLAIN_JSON_REMINDER}]
+                    continue
+                break
             if response.status_code != 429 or attempt == GROQ_RETRIES:
                 break
             wait = retry_after_seconds(response)

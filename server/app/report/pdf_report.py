@@ -24,7 +24,6 @@ import hashlib
 import io
 from datetime import datetime
 
-from reportlab.graphics.shapes import Drawing, Rect, String
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
@@ -32,6 +31,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas as pdfcanvas
 from reportlab.platypus import (
+    CondPageBreak,
     KeepTogether,
     PageBreak,
     Paragraph,
@@ -43,6 +43,7 @@ from reportlab.platypus import (
 )
 
 from app.agents.pr_summary import section_of
+from app.report import charts
 from app.agents.review import SEVERITIES
 from app.report.assessment import (
     SEVERITY_DEFINITIONS,
@@ -189,24 +190,6 @@ def _sev_chip(severity: str) -> Table:
         ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
     ]))
     return t
-
-
-def _bar_chart(matrix: dict, width: float) -> Drawing:
-    """Horizontal bars: errors, security and runtime findings per severity (suggestions excluded)."""
-    rows = [(s, sum(v for k, v in matrix[s].items() if k != "suggestions")) for s in SEVERITIES]
-    top = max([n for _, n in rows] + [1])
-    bar_h, gap, label_w = 11, 7, 60
-    height = len(rows) * (bar_h + gap) + 4
-    d = Drawing(width, height)
-    usable = width - label_w - 30
-    for i, (sev, n) in enumerate(rows):
-        y = height - (i + 1) * (bar_h + gap)
-        d.add(String(0, y + 2.5, sev.capitalize(), fontName="Helvetica", fontSize=8.5, fillColor=INK))
-        d.add(Rect(label_w, y, usable, bar_h, fillColor=SOFT, strokeColor=None))
-        if n:
-            d.add(Rect(label_w, y, usable * n / top, bar_h, fillColor=SEVERITY_COLOR[sev], strokeColor=None))
-        d.add(String(label_w + usable + 6, y + 2.5, str(n), fontName="Helvetica-Bold", fontSize=8.5, fillColor=INK))
-    return d
 
 
 def _wrap_lines(lines: list[str], prefixes: list[str]) -> str:
@@ -427,6 +410,11 @@ def build_pdf(report: dict, code: str = "", filename: str | None = None, generat
         rows.append([Paragraph(esc(d["name"]), st["cellb"]),
                      Paragraph(f'<font color="{color}"><b>{esc(d["rating"])}</b></font>', st["cell"]),
                      Paragraph(esc(d["detail"]), st["cell"])])
+    story.append(KeepTogether([
+        Paragraph("Review score against the health bands", st["h2"]),
+        charts.score_meter(a["score"], width),
+    ]))
+    story.append(Spacer(1, 6))
     story.append(_table(rows, [width * 0.22, width * 0.18, width * 0.60]))
     story.append(Spacer(1, 4))
     story.append(Paragraph(
@@ -442,6 +430,23 @@ def build_pdf(report: dict, code: str = "", filename: str | None = None, generat
             [Paragraph(str(sb[k]), st["tile_value"]) for k in ("errors", "security", "runtime", "suggestions")]
             + [Paragraph(str(len(findings)), st["tile_value"])]]
     story.append(_table(rows, [width / 5] * 5, zebra=False))
+    if findings:
+        story.append(KeepTogether([
+            Paragraph("Findings by type", st["h2"]),
+            charts.donut({k: sb[k] for k in ("errors", "security", "runtime", "suggestions")}, width,
+                         "finding" if len(findings) == 1 else "findings"),
+        ]))
+    security = [f for f in findings if section_of(f) == "security"]
+    if security:
+        by_owasp: dict[str, int] = {}
+        for f in security:
+            key = charts.owasp_short(f.get("owasp"))
+            by_owasp[key] = by_owasp.get(key, 0) + 1
+        owasp_rows = sorted(by_owasp.items(), key=lambda kv: (-kv[1], kv[0]))
+        story.append(KeepTogether([
+            Paragraph("Security findings by OWASP Top 10:2025 category", st["h2"]),
+            charts.hbars(owasp_rows, width, charts.TYPE_COLORS["security"], label_w=150),
+        ]))
     story.append(Paragraph("Findings register", st["h2"]))
     if not findings:
         story.append(Paragraph("No findings.", st["body"]))
@@ -465,11 +470,12 @@ def build_pdf(report: dict, code: str = "", filename: str | None = None, generat
     totals = [sum(matrix[s][k] for s in SEVERITIES) for k in ("errors", "security", "runtime", "suggestions")]
     rows.append([Paragraph("Total", st["cellb"])] + [Paragraph(str(n), st["cellb"]) for n in totals + [sum(totals)]])
     story.append(_table(rows, [width * 0.20] + [width * 0.16] * 5))
-    story.append(KeepTogether([
-        Paragraph("Errors, security issues and runtime risks by severity", st["h2"]),
-        _bar_chart(matrix, width),
-        Paragraph("Suggestions are listed separately and are not counted in the severity totals.", st["small"]),
-    ]))
+    if any(section_of(f) != "suggestions" for f in findings):
+        story.append(KeepTogether([
+            Paragraph("Errors, security issues and runtime risks by severity", st["h2"]),
+            charts.severity_stacked(matrix, list(SEVERITIES), width),
+            Paragraph("Suggestions are listed separately and are not counted in the severity totals.", st["small"]),
+        ]))
     story.append(Paragraph("Severity definitions", st["h2"]))
     rows = [_head(["Severity", "Definition", "Target timeframe"], st)]
     for sev, definition, timeframe in SEVERITY_DEFINITIONS:
@@ -480,6 +486,11 @@ def build_pdf(report: dict, code: str = "", filename: str | None = None, generat
     story.append(Paragraph(SECTION_TITLES[4], st["h1"]))
     if not roadmap:
         story.append(Paragraph("Nothing to fix.", st["body"]))
+    else:
+        story.append(KeepTogether([
+            Paragraph("Fixes per phase", st["h2"]),
+            charts.hbars([(p["title"], len(p["items"])) for p in roadmap], width, charts.PHASE_COLOR, label_w=150),
+        ]))
     for phase in roadmap:
         story.append(Paragraph(f"{esc(phase['title'])} <font color='#5d6778' size=9>(target: {esc(phase['timeframe'])})</font>",
                                st["h2"]))
@@ -493,6 +504,7 @@ def build_pdf(report: dict, code: str = "", filename: str | None = None, generat
         story.append(_table(rows, [width * 0.09, width * 0.12, width * 0.08, width * 0.71]))
 
     # ---------- 6. Detailed Findings ----------
+    story.append(CondPageBreak(70 * mm))  # never leave the heading alone at the foot of a page
     story.append(Spacer(1, 8))
     story.append(Paragraph(SECTION_TITLES[5], st["h1"]))
     if not findings:

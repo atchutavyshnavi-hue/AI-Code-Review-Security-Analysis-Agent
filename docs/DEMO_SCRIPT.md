@@ -55,6 +55,9 @@ Point out that the answers are short, refer to this code, and follow the OWASP g
 
 ## 6. Evaluation results (1.5 minutes)
 
+Open the **Evaluation** tab in the portal: it shows the latest run as charts. Start a run before the demo with **Run evaluation** (about 15 to 20 minutes), since it uses the AI quota.
+
+
 Show the evaluation summary table:
 - **Security Agent:** precision, recall and F1, severity agreement and OWASP category accuracy; false alarms on the clean file.
 - **Code Analysis Agent:** precision, recall and F1.
@@ -62,7 +65,7 @@ Show the evaluation summary table:
 - **Assistant:** answers that mention the expected fix, and retrieval hits.
 - **Retrieval:** hit@5 rose from 86% to 100% on the main set, and from 71% to 100% on held-out questions.
 - **Report completeness.**
-- **Tests:** "129 automated tests pass".
+- **Tests:** "141 automated tests pass".
 
 ## 7. Close (30 seconds)
 

@@ -84,3 +84,58 @@ def test_groq_does_not_wait_for_long_limits(monkeypatch):
     except llm.LLMError as exc:
         assert "429" in str(exc)
     assert waits == []
+
+
+class GroqReply:
+    def __init__(self, status, payload):
+        self.status_code = status
+        self._payload = payload
+        self.text = str(payload)
+        self.headers = {}
+
+    def json(self):
+        return self._payload
+
+
+def ok(content):
+    return GroqReply(200, {"choices": [{"message": {"content": content}}]})
+
+
+def json_failed(generation=""):
+    return GroqReply(400, {"error": {"code": "json_validate_failed", "message": "Failed to validate JSON.",
+                                        "failed_generation": generation}})
+
+
+def test_parse_json_accepts_fences_and_surrounding_text():
+    assert llm._parse_json('```json\n{"a": 1}\n```') == {"a": 1}
+    assert llm._parse_json('Here it is: {"a": {"b": 2}} done') == {"a": {"b": 2}}
+    with pytest.raises(llm.LLMError):
+        llm._parse_json("no json here")
+
+
+def test_groq_json_validate_failed_retries_without_json_mode(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "fake")
+    bodies = []
+    replies = [json_failed(""), ok('```json\n{"corrected_code": "x = 1\\n", "changes": []}\n```')]
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        bodies.append(json)
+        return replies.pop(0)
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    assert llm._call_groq("Rewrite the complete code", 5) == {"corrected_code": "x = 1\n", "changes": []}
+    assert "response_format" in bodies[0] and "response_format" not in bodies[1]
+    assert bodies[0]["max_tokens"] == llm.GROQ_MAX_TOKENS
+
+
+def test_groq_failed_generation_is_used_when_it_parses(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "fake")
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append(1)
+        return json_failed('Sure: {"answer": "Use parameters."}')
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    assert llm._call_groq("q", 5) == {"answer": "Use parameters."}
+    assert len(calls) == 1

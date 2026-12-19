@@ -97,3 +97,24 @@ def test_severity_rules_add_cwe():
     f = calibrate(Finding(id="X", agent="security", category="SQL Injection", line=1, severity="high",
                           title="Query built from input", explanation="", suggestion=""))
     assert f.cwe == "CWE-89"
+
+
+def test_report_has_chart_headings():
+    text = pdf_text(build_pdf(REPORT, CODE, "login.py"))
+    for heading in ("Review score against the health bands", "Findings by type",
+                    "Security findings by OWASP Top 10:2025 category",
+                    "Errors, security issues and runtime risks by severity", "Fixes per phase"):
+        assert heading in text
+
+
+def test_clean_report_skips_empty_charts():
+    text = pdf_text(build_pdf({"language": "python", "score": 100, "findings": [], "errors": {}}, "print(1)"))
+    assert "Review score against the health bands" in text
+    assert "Findings by type" not in text and "Fixes per phase" not in text
+
+
+def test_owasp_short_names():
+    from app.report.charts import owasp_short
+    assert owasp_short("A05:2025 Injection") == "A05 Injection"
+    assert owasp_short("A9") == "A09 Logging & Alerting"
+    assert owasp_short(None) == "Not classified"

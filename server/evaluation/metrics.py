@@ -107,12 +107,15 @@ def still_detected(findings_after: list[dict], labels: list[dict]) -> list[str]:
     return remaining
 
 
-def answer_scores(answer: str, keywords: list[str], max_words: int = 90) -> dict:
+def answer_scores(answer: str, keywords: list[str], max_words: int = 180) -> dict:
+    """Does the answer mention the expected fix, and is its text (code blocks excluded) short?"""
     lowered = answer.lower()
+    prose = re.sub(r"```.*?```", " ", answer, flags=re.S)
+    words = len(prose.split())
     return {
         "mentions_expected": any(k.lower() in lowered for k in keywords) if keywords else None,
-        "words": len(answer.split()),
-        "concise": len(answer.split()) <= max_words,
+        "words": words,
+        "concise": words <= max_words,
     }
 
 

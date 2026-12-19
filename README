@@ -25,8 +25,10 @@ A multi-agent platform that reviews Python and Java code for quality problems an
 - **Code Assistant:** short answers to follow-up questions, using the code, the findings and the knowledge base
 
 **Milestone 4: Report, evaluation and optimization**
-- **PDF report (industry assessment format):** cover page with report ID, executive summary, overall code quality assessment, findings summary with a findings register (OWASP and CWE references), severity breakdown with chart and target timeframes, remediation roadmap in four phases, detailed findings with vulnerable and fixed code, corrected code, scope and methodology
+- **PDF report (industry assessment format):** cover page with report ID, executive summary, overall code quality assessment, findings summary with a findings register (OWASP and CWE references), severity breakdown with target timeframes, remediation roadmap in four phases, charts (score against the health bands, findings by type, security findings by OWASP category, severity by type, fixes per phase), detailed findings with vulnerable and fixed code, corrected code, scope and methodology
 - **End-to-end evaluation:** 7 labelled Python and Java samples (simple, medium, complex and a clean file) with precision, recall, severity agreement, remediation, assistant, retrieval and report completeness measures
+- **Dashboard charts:** score card, findings-by-type donut and severity bars on Findings; OWASP-category and remediation-phase bars on PR summary and an Evaluation tab with a Run evaluation button and live progress (agent accuracy, severity agreement, score before and after the fix, issues found per sample), all with hover tooltips
+- **Readable assistant answers:** a direct answer, then "Why it matters", numbered "How to fix" steps and a short code example with a Copy button, plus suggested questions built from the review
 - **Optimization:** a shared severity rubric and calibration rules (the same vulnerability always gets the same severity and OWASP category), duplicate removal, OWASP context for the Security agent, query expansion and re-ranking in retrieval, stricter remediation rules, and a relevance filter for the assistant
 
 ## Architecture
@@ -47,7 +49,7 @@ FastAPI backend (server/)
    └─ Code Assistant ───── LLM + knowledge base
 ```
 
-**LLMs:** Google Gemini (`gemini-flash-latest`) is the main model; Groq is the fallback when Gemini fails or its quota is used up (set `GROQ_MODEL` in `.env`).
+**LLMs:** Google Gemini (`gemini-flash-latest`) is the main model; Groq is the fallback when Gemini fails or its quota is used up (set `GROQ_MODEL` in `.env`). If Groq's JSON mode rejects an answer (for example a long corrected file), the call is retried once without JSON mode and the JSON is read from the plain answer.
 
 ## Tech stack
 
@@ -59,7 +61,7 @@ FastAPI backend (server/)
 | Code checks | `ast`, `javalang`, `pyflakes`, `javac` |
 | Report | reportlab (PDF), pypdf (report checks) |
 | Frontend | HTML, CSS, JavaScript |
-| Testing | pytest (129 tests), labelled-sample evaluation |
+| Testing | pytest (141 tests), labelled-sample evaluation |
 
 ## Project structure
 
@@ -67,7 +69,7 @@ FastAPI backend (server/)
 ├── server/
 │   ├── app/
 │   │   ├── main.py              # FastAPI routes
-│   │   ├── api_extra.py         # /api/summary, /api/assistant, /api/report
+│   │   ├── api_extra.py         # /api/summary, /api/assistant, /api/report, dashboard data
 │   │   ├── submission/          # validation, language detection, storage
 │   │   ├── rag/                 # loading, chunking, embeddings, ChromaDB, retrieval, OWASP context
 │   │   ├── agents/              # quality, security, compile check, severity, orchestrator,
@@ -131,7 +133,7 @@ Open http://127.0.0.1:5500, review some code, then use **Download PDF report**.
 
 ```bash
 cd server
-python -m pytest -q                 # 129 tests, no API key needed
+python -m pytest -q                 # 141 tests, no API key needed
 python -m app.rag.evaluate          # retrieval quality (main and held-out question sets)
 python -m evaluation.run            # end-to-end evaluation with the real LLMs (needs an API key)
 ```
@@ -150,6 +152,9 @@ The evaluation writes a Markdown summary, a JSON file and a PDF report per sampl
 | POST | `/api/summary` | PR-style summary of a review |
 | POST | `/api/report` | Download the review as a PDF report |
 | POST | `/api/assistant` | Answer a question about the reviewed code |
+| GET | `/api/evaluation/latest` | Latest end-to-end evaluation results (dashboard) |
+| POST | `/api/evaluation/run` | Start the evaluation in the background (Run evaluation button) |
+| GET | `/api/evaluation/status` | Progress of that run |
 | POST | `/api/knowledge/search` | Search the OWASP knowledge base |
 | GET | `/api/knowledge/stats` | Knowledge base statistics |
 | GET | `/api/health` | Health check |

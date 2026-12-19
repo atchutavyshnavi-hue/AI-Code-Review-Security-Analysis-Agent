@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -38,7 +39,7 @@ from evaluation import metrics
 HERE = Path(__file__).resolve().parent
 SAMPLES = HERE / "samples"
 LABELS = HERE / "labels.json"
-RESULTS = HERE / "results"
+RESULTS = Path(os.getenv("EVAL_RESULTS_DIR", HERE / "results"))  # the portal reads the same folder
 
 
 def review(code: str, language: str, with_fix: bool = True) -> dict:
@@ -198,7 +199,7 @@ def markdown(results: list[dict], agg: dict, rag: dict, started: datetime) -> st
         f"| Labelled vulnerabilities gone after the fix | {p(agg['security_resolved_after_fix'])} |",
         f"| Average score before / after fix | {agg['average_score_before'] or '-'} / {agg['average_score_after'] or '-'} |",
         f"| Assistant answers mention the expected fix | {p(agg['assistant_mentions_expected'])} |",
-        f"| Assistant answers under 90 words | {p(agg['assistant_concise'])} |",
+        f"| Assistant answers under 180 words (code excluded) | {p(agg['assistant_concise'])} |",
         f"| Assistant retrieval finds an expected document | {p(agg['assistant_retrieval_hit'])} |",
         f"| PDF report completeness | {p(agg['report_completeness'])} |",
     ]
@@ -226,6 +227,49 @@ def markdown(results: list[dict], agg: dict, rag: dict, started: datetime) -> st
     return "\n".join(lines) + "\n"
 
 
+def run_evaluation(names: list[str] | None = None, delay: float = 20.0, recheck: bool = True,
+                   progress=None) -> Path:
+    """Run the evaluation and save the results. Returns the path of the JSON results file.
+
+    progress(done, total, name) is called before each sample and once at the end (name None),
+    so the portal can show how far the run has got.
+    """
+    specs = {k: v for k, v in json.loads(LABELS.read_text(encoding="utf-8")).items() if not k.startswith("_")}
+    names = names or list(specs)
+    started = datetime.now()
+    RESULTS.mkdir(exist_ok=True)
+    reports_dir = RESULTS / "reports"
+    reports_dir.mkdir(exist_ok=True)
+    retriever = get_retriever()
+
+    results = []
+    for i, name in enumerate(names):
+        if progress:
+            progress(i, len(names), name)
+        if i:
+            time.sleep(delay)
+        try:
+            results.append(evaluate_sample(name, specs[name], retriever, delay, recheck, reports_dir))
+        except LLMError as exc:
+            print(f"  skipped: {exc}")
+    if progress:
+        progress(len(names), len(names), None)
+    if not results:
+        raise LLMError("Every sample was skipped because the AI could not be reached. Try again later.")
+
+    agg = aggregate(results)
+    rag = rag_scores(retriever)
+    stamp = f"{started:%Y%m%d_%H%M%S}"
+    out = RESULTS / f"evaluation_{stamp}.json"
+    out.write_text(
+        json.dumps({"run": started.isoformat(), "summary": agg, "rag": rag, "samples": results}, indent=2), encoding="utf-8")
+    md = markdown(results, agg, rag, started)
+    (RESULTS / f"evaluation_{stamp}.md").write_text(md, encoding="utf-8")
+    print("\n" + md)
+    print(f"Saved to {RESULTS}")
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="End-to-end evaluation on labelled samples.")
     parser.add_argument("--only", nargs="*", help="sample file names to run (default: all)")
@@ -235,33 +279,7 @@ def main() -> None:
 
     if not has_api_key():
         raise SystemExit("Set GEMINI_API_KEY or GROQ_API_KEY in .env first.")
-
-    specs = {k: v for k, v in json.loads(LABELS.read_text(encoding="utf-8")).items() if not k.startswith("_")}
-    names = args.only or list(specs)
-    started = datetime.now()
-    RESULTS.mkdir(exist_ok=True)
-    reports_dir = RESULTS / "reports"
-    reports_dir.mkdir(exist_ok=True)
-    retriever = get_retriever()
-
-    results = []
-    for i, name in enumerate(names):
-        if i:
-            time.sleep(args.delay)
-        try:
-            results.append(evaluate_sample(name, specs[name], retriever, args.delay, not args.skip_recheck, reports_dir))
-        except LLMError as exc:
-            print(f"  skipped: {exc}")
-
-    agg = aggregate(results)
-    rag = rag_scores(retriever)
-    stamp = f"{started:%Y%m%d_%H%M}"
-    (RESULTS / f"evaluation_{stamp}.json").write_text(
-        json.dumps({"run": started.isoformat(), "summary": agg, "rag": rag, "samples": results}, indent=2), encoding="utf-8")
-    md = markdown(results, agg, rag, started)
-    (RESULTS / f"evaluation_{stamp}.md").write_text(md, encoding="utf-8")
-    print("\n" + md)
-    print(f"Saved to {RESULTS}")
+    run_evaluation(args.only, args.delay, not args.skip_recheck)
 
 
 if __name__ == "__main__":
